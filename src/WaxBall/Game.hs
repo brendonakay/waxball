@@ -34,7 +34,7 @@ where
 import Control.Monad (replicateM_, unless, when)
 import Control.Monad.State
 import Data.Aeson (FromJSON, ToJSON)
-import Data.Maybe (catMaybes, isJust)
+import Data.Maybe (catMaybes, listToMaybe)
 import GHC.Generics (Generic)
 import System.IO (hFlush, stdout)
 import System.Random (randomRIO)
@@ -216,49 +216,48 @@ addRun hi = modify $ \gs ->
     Top -> gs {awayScore = awayScore gs + 1}
     Bottom -> gs {homeScore = homeScore gs + 1}
 
-advanceRunners :: Game ()
-advanceRunners = do
-  modify $ \gs ->
-    let b = bases gs
-        cb = currentBatter gs
-        newBases =
-          BasesState
-            { first = cb,
-              second = first b,
-              third = second b,
-              home = third b
-            }
-     in gs {bases = newBases}
-  checkScore
-  clearStrikes
-  clearBalls
+-- Bases after a play, and the runners who scored on it.
+type BaseResult = (BasesState, [Player])
 
-runnerToFirst :: Game ()
-runnerToFirst = do
-  modify $ \gs ->
-    let b = bases gs
-        cb = currentBatter gs
-        newBases =
-          BasesState
-            { first = cb,
-              second = second b,
-              third = third b,
-              home = Nothing
-            }
-     in gs {bases = newBases, currentBatter = Nothing}
+-- The lead scorer stays in the home slot for the viewer's home-plate marker.
+scoring :: BasesState -> [Maybe Player] -> BaseResult
+scoring b runners = (b {home = listToMaybe scored}, scored)
+  where
+    scored = catMaybes runners
+
+-- Walk or hit by pitch: only forced runners move.
+forcedBases :: Maybe Player -> BasesState -> BaseResult
+forcedBases batter b = case (first b, second b) of
+  (Nothing, _) -> scoring b {first = batter} []
+  (Just r1, Nothing) -> scoring b {first = batter, second = Just r1} []
+  (Just r1, Just r2) -> scoring (BasesState batter (Just r1) (Just r2) Nothing) [third b]
+
+-- Fielding error: every runner moves up one base.
+oneBaseAdvance :: Maybe Player -> BasesState -> BaseResult
+oneBaseAdvance batter b = scoring (BasesState batter (first b) (second b) Nothing) [third b]
+
+singleBases :: Maybe Player -> BasesState -> BaseResult
+singleBases batter b = scoring (BasesState batter (first b) Nothing Nothing) [third b, second b]
+
+doubleBases :: Maybe Player -> BasesState -> BaseResult
+doubleBases batter b = scoring (BasesState Nothing batter (first b) Nothing) [third b, second b]
+
+tripleBases :: Maybe Player -> BasesState -> BaseResult
+tripleBases batter b = scoring (BasesState Nothing Nothing batter Nothing) [third b, second b, first b]
+
+-- Put the batter on base by the given rule, score the runners, and end the at-bat.
+reachBase :: (Maybe Player -> BasesState -> BaseResult) -> Game ()
+reachBase rule = do
+  gs <- get
+  let (newBases, scored) = rule (currentBatter gs) (bases gs)
+  modify $ \gs' -> gs' {bases = newBases}
+  replicateM_ (length scored) (addRun (halfInning gs))
   clearStrikes
   clearBalls
+  batterUp
 
 walkRunner :: Game ()
-walkRunner = do
-  gs <- get
-  case first (bases gs) of
-    Just _ -> do
-      advanceRunners
-      batterUp
-    Nothing -> do
-      runnerToFirst
-      batterUp
+walkRunner = reachBase forcedBases
 
 addOut :: Game ()
 addOut = do
@@ -360,13 +359,6 @@ checkOuts = do
   -- to actually advance or leave the game on a completed bottom half for
   -- isGameOver to finish (it never advances past a decided game).
   when (outs gs == 3) nextHalfInning
-
-checkScore :: Game ()
-checkScore = do
-  gs <- get
-  let hi = halfInning gs
-  when (isJust (home (bases gs))) $
-    addRun hi
 
 checkBalls :: Game ()
 checkBalls = do
@@ -478,11 +470,8 @@ runStrikeout = do
   clearBalls
   batterUp
 
--- Runners advance 1 base
 runFieldingError :: Game ()
-runFieldingError = do
-  advanceRunners
-  batterUp
+runFieldingError = reachBase oneBaseAdvance
 
 runFlyOut :: Game () -- TODO: Add sac fly
 runFlyOut = do
@@ -504,45 +493,13 @@ runHitByPitch :: Game ()
 runHitByPitch = walkRunner
 
 runHitDouble :: Game ()
-runHitDouble = do
-  gs <- get
-  let cb = currentBatter gs
-      b = bases gs
-      newBases =
-        BasesState
-          { first = Nothing,
-            second = cb,
-            third = first b,
-            home = second b
-          }
-  modify $ \gs' -> gs' {bases = newBases}
-  checkScore
-  clearStrikes
-  clearBalls
-  batterUp
+runHitDouble = reachBase doubleBases
 
 runHitSingle :: Game ()
-runHitSingle = do
-  advanceRunners
-  batterUp
+runHitSingle = reachBase singleBases
 
 runHitTriple :: Game ()
-runHitTriple = do
-  gs <- get
-  let cb = currentBatter gs
-      b = bases gs
-      newBases =
-        BasesState
-          { first = Nothing,
-            second = Nothing,
-            third = cb,
-            home = first b
-          }
-  modify $ \gs' -> gs' {bases = newBases}
-  checkScore
-  clearStrikes
-  clearBalls
-  batterUp
+runHitTriple = reachBase tripleBases
 
 runHomeRun :: Game ()
 runHomeRun = do

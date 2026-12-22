@@ -269,6 +269,52 @@ main = hspec $ do
       (strikes gs', outs gs', currentBatter gs') `shouldBe` (1, 0, Just (mkPlayer 9))
 
   -- -------------------------------------------------------------------------
+  -- Base running: every runner is either placed or scored, and walks only move
+  -- forced runners.
+  -- -------------------------------------------------------------------------
+  describe "base running" $ do
+    let mkPlayer n = Player ("P" ++ show n) n 0.25 0.300 0.400 Nothing
+        [r1, r2, r3, batter] = map mkPlayer [1, 2, 3, 9]
+        atBat b =
+          newGameState
+            { awayBatting = [mkPlayer 4, mkPlayer 5],
+              halfInning = Top,
+              currentBatter = Just batter,
+              bases = b
+            }
+        loaded = BasesState (Just r1) (Just r2) (Just r3) Nothing
+        cornersOnly = BasesState (Just r1) Nothing (Just r3) Nothing
+        onBases gs = (first (bases gs), second (bases gs), third (bases gs))
+
+    it "a single scores runners from second and third" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction HitSingle)
+      (awayScore gs', onBases gs') `shouldBe` (2, (Just batter, Just r1, Nothing))
+
+    it "a double scores runners from second and third" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction HitDouble)
+      (awayScore gs', onBases gs') `shouldBe` (2, (Nothing, Just batter, Just r1))
+
+    it "a triple clears the bases" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction HitTriple)
+      (awayScore gs', onBases gs') `shouldBe` (3, (Nothing, Nothing, Just batter))
+
+    it "a fielding error moves every runner up one base" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction FieldingError)
+      (awayScore gs', onBases gs') `shouldBe` (1, (Just batter, Just r1, Just r2))
+
+    it "hit by pitch with runners on the corners leaves third unforced" $ do
+      gs' <- execGame (atBat cornersOnly) (executeStrikeAction HitByPitch)
+      (awayScore gs', onBases gs') `shouldBe` (0, (Just batter, Just r1, Just r3))
+
+    it "hit by pitch with the bases loaded forces in a run" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction HitByPitch)
+      (awayScore gs', onBases gs') `shouldBe` (1, (Just batter, Just r1, Just r2))
+
+    it "the lead scorer is shown in the home slot" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction HitDouble)
+      home (bases gs') `shouldBe` Just r3
+
+  -- -------------------------------------------------------------------------
   -- Differential Random Testing (Lean reference oracle)
   -- Skipped automatically when the Lean binary is not present.
   -- Build it first: cd lean && lake build DiffTest
