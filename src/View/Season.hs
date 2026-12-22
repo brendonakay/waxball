@@ -1,11 +1,11 @@
 module View.Season where
 
+import Control.Monad (unless)
 import Text.Blaze.Html5 as H
 import qualified Text.Blaze.Html5.Attributes as A
 import Text.Blaze.Htmx as Htmx
 import User.AuthenticatedUser (AuthenticatedUser)
 import View.Layout (mainLayout)
-import WaxBall.Game (Player (..))
 import WaxBall.Season (GameResult (..), SeasonState (..), TeamStats (..))
 
 seasonPageToHtml :: AuthenticatedUser -> SeasonState -> Html
@@ -14,25 +14,6 @@ seasonPageToHtml user seasonState =
     H.div $ do
       H.h1 ! A.class_ (stringValue "page-title") $ H.toHtml "Season"
       seasonContentHtml seasonState
-
-seasonConfigPageToHtml :: AuthenticatedUser -> [Player] -> [Player] -> Html
-seasonConfigPageToHtml user homeTeamPlayers awayTeamPlayers =
-  mainLayout user "Season Config" $
-    H.div $ do
-      H.h1 ! A.class_ (stringValue "page-title") $ H.toHtml "Team Configuration"
-      H.div ! A.class_ (stringValue "config-columns") $ do
-        H.div ! A.class_ (stringValue "config-column") $ do
-          H.div ! A.class_ (stringValue "panel") $ do
-            H.div ! A.class_ (stringValue "panel-title") $ H.toHtml "Home Team"
-            mapM_ (renderSeasonPlayerForm "home") (zip [0 ..] homeTeamPlayers)
-        H.div ! A.class_ (stringValue "config-column") $ do
-          H.div ! A.class_ (stringValue "panel") $ do
-            H.div ! A.class_ (stringValue "panel-title") $ H.toHtml "Away Team"
-            mapM_ (renderSeasonPlayerForm "away") (zip [0 ..] awayTeamPlayers)
-      H.div ! A.class_ (stringValue "config-actions") $ do
-        H.form ! A.action (stringValue "/start-game") ! A.method (stringValue "post") $
-          H.button ! A.type_ (stringValue "submit") ! A.class_ (stringValue "btn-danger") $
-            H.toHtml "Start Game"
 
 -- HTMX fragment for /game-frame when no game is active
 gameFrameSeasonFragment :: SeasonState -> Html
@@ -118,67 +99,17 @@ seasonContentHtml seasonState = do
             H.button ! A.type_ (stringValue "submit") ! A.class_ (stringValue "btn-primary") $
               H.toHtml "Start New Season"
 
-renderSeasonPlayerForm :: String -> (Int, Player) -> Html
-renderSeasonPlayerForm teamType (idx, player) = do
-  H.div
-    ! A.class_ (stringValue "player-form")
-    ! A.id (stringValue $ "player-" ++ teamType ++ "-" ++ show idx)
-    $ do
-      H.h3 $
-        H.toHtml $
-          WaxBall.Game.name player ++ " (#" ++ show (WaxBall.Game.number player) ++ ")"
-      H.form
-        ! Htmx.hxPost (stringValue "/update-player")
-        ! Htmx.hxTarget (stringValue $ "#player-" ++ teamType ++ "-" ++ show idx)
-        ! Htmx.hxSwap (stringValue "outerHTML")
-        $ do
-          H.input ! A.type_ (stringValue "hidden") ! A.name (stringValue "team") ! A.value (stringValue teamType)
-          H.input ! A.type_ (stringValue "hidden") ! A.name (stringValue "player") ! A.value (stringValue $ show idx)
-
-          H.div ! A.class_ (stringValue "config-form-row") $ do
-            H.label $ H.toHtml "Name"
-            H.input
-              ! A.type_ (stringValue "text")
-              ! A.name (stringValue "name")
-              ! A.value (stringValue $ WaxBall.Game.name player)
-
-          H.div ! A.class_ (stringValue "config-form-row") $ do
-            H.label $ H.toHtml "Number"
-            H.input
-              ! A.type_ (stringValue "number")
-              ! A.name (stringValue "number")
-              ! A.value (stringValue $ show $ WaxBall.Game.number player)
-              ! A.min (stringValue "1")
-              ! A.max (stringValue "99")
-
-          H.div ! A.class_ (stringValue "config-form-row") $ do
-            H.label $ H.toHtml "Batting Avg"
-            H.input
-              ! A.type_ (stringValue "number")
-              ! A.name (stringValue "battingAverage")
-              ! A.value (stringValue $ show $ battingAverage player)
-              ! A.step (stringValue "0.001")
-
-          H.div ! A.class_ (stringValue "config-form-row") $ do
-            H.label $ H.toHtml "Slugging %"
-            H.input
-              ! A.type_ (stringValue "number")
-              ! A.name (stringValue "sluggingPercentage")
-              ! A.value (stringValue $ show $ sluggingPercentage player)
-              ! A.step (stringValue "0.001")
-
-          H.button ! A.type_ (stringValue "submit") ! A.class_ (stringValue "update-btn") $
-            H.toHtml "Update"
-
 renderGameResult :: GameResult -> Html
 renderGameResult result =
-  H.div ! A.class_ (stringValue "game-result-row") $ do
-    H.span ! A.class_ (stringValue "winner") $
-      H.toHtml $
-        "Game " ++ show (gameNumber result) ++ " — " ++ show (winningTeam result) ++ " wins"
-    H.span ! A.class_ (stringValue "game-result-score") $
-      H.toHtml $
-        show (awayTeamScore result) ++ "–" ++ show (homeTeamScore result)
-
-unless :: Bool -> Html -> Html
-unless condition htmlContent = if condition then H.toHtml "" else htmlContent
+  H.div
+    ! A.class_ (stringValue "game-result-row game-result-clickable")
+    ! Htmx.hxGet (stringValue ("/game-view?game=" ++ show (gameNumber result) ++ "&step=0"))
+    ! Htmx.hxTarget (stringValue "#game-shell")
+    ! Htmx.hxSwap (stringValue "innerHTML")
+    $ do
+      H.span ! A.class_ (stringValue "winner") $
+        H.toHtml $
+          "Game " ++ show (gameNumber result) ++ " — " ++ show (winningTeam result) ++ " wins"
+      H.span ! A.class_ (stringValue "game-result-score") $
+        H.toHtml $
+          show (awayTeamScore result) ++ "–" ++ show (homeTeamScore result)

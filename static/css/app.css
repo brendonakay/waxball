@@ -85,21 +85,6 @@ a { color: var(--navy); text-decoration: none; }
 .progress-bar { width: 100%; height: 12px; background: #d4c5a0; border: 1px solid var(--gold); }
 .progress-fill { height: 100%; background: var(--navy); transition: width 0.3s ease; }
 
-/* Config form */
-.config-form-row { margin: 8px 0; display: flex; align-items: center; gap: 10px; }
-.config-form-row label { min-width: 140px; font-family: var(--font-block); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px; color: var(--red); }
-.config-form-row input { padding: 5px 8px; border: 1px solid var(--navy); background: var(--cream); font-family: var(--font-serif); flex: 1; }
-.update-btn { background: var(--green); color: var(--cream); border: 1px solid var(--green); font-family: var(--font-block); font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px; padding: 4px 10px; cursor: pointer; margin-top: 8px; }
-.update-btn:hover { background: var(--green-dark); }
-
-/* Player form card */
-.player-form { background: var(--cream); border: 1px solid var(--gold); padding: 14px; margin: 12px 0; border-left: 4px solid var(--navy); }
-.player-form h3 { font-family: var(--font-block); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; color: var(--navy); margin-bottom: 10px; }
-
-/* Season config layout */
-.config-columns { display: flex; gap: 32px; flex-wrap: wrap; }
-.config-column { flex: 1; min-width: 300px; }
-.config-actions { text-align: center; margin-top: 32px; }
 .season-next { margin-top: 16px; }
 
 /* Game frame */
@@ -109,9 +94,6 @@ a { color: var(--navy); text-decoration: none; }
 .game-flex { display: flex; gap: 20px; flex-wrap: wrap; }
 .game-main { flex: 2; min-width: 280px; }
 .game-side { flex: 1; min-width: 260px; }
-.game-status { text-align: center; padding: 8px; margin-bottom: 8px; }
-.game-status-advancing { color: var(--red); font-family: var(--font-block); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 2px; }
-.game-status-complete { font-size: 0.9rem; color: var(--green); font-family: var(--font-block); text-transform: uppercase; letter-spacing: 2px; }
 .scoreboard { display: flex; justify-content: space-between; background: var(--navy); color: var(--cream); padding: 15px 20px; margin-bottom: 16px; border-bottom: 4px solid var(--gold); }
 .score-section h3 { margin: 0 0 4px 0; font-family: var(--font-block); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 2px; color: var(--cream); }
 .score-section .score { font-size: 2.2em; font-weight: bold; font-family: var(--font-block); }
@@ -136,20 +118,28 @@ a { color: var(--navy); text-decoration: none; }
 .log-entry { padding: 8px; border-bottom: 1px solid var(--rule); font-size: 0.8rem; }
 .log-entry-head { display: flex; justify-content: space-between; align-items: center; }
 .log-entry-batter { font-family: var(--font-block); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px; color: var(--navy); }
-.log-entry-inning { margin-left: 8px; font-weight: normal; color: var(--red); font-family: var(--font-serif); font-size: 0.7rem; text-transform: none; letter-spacing: 0; }
 .log-entry-score { margin-top: 3px; font-size: 0.7rem; color: var(--red); }
 .log-neutral { color: var(--navy); }
 .log-bad { color: var(--red); }
 .log-good { color: var(--green); }
 .log-great { color: var(--gold); }
 
-/* Game completion screen */
-.completion-panel { text-align: center; padding: 40px; }
-.completion-title { font-family: var(--font-block); color: var(--green); font-size: 2rem; text-transform: uppercase; letter-spacing: 3px; margin-bottom: 20px; }
-.completion-winner { font-family: var(--font-block); font-size: 1.4rem; color: var(--navy); text-transform: uppercase; letter-spacing: 2px; margin: 16px 0; }
-.completion-score { font-size: 1.2rem; color: var(--red); margin: 16px 0; }
-.completion-innings { font-size: 0.9rem; color: var(--navy); margin: 16px 0; }
-.completion-note { font-size: 0.75rem; color: var(--red); font-family: var(--font-block); text-transform: uppercase; letter-spacing: 2px; margin-top: 24px; }
+/* Game viewer (click-through replay) */
+.btn-secondary { background: var(--cream); color: var(--navy); border: 2px solid var(--navy); font-family: var(--font-block); text-transform: uppercase; letter-spacing: 2px; font-size: 0.75rem; padding: 8px 16px; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.btn-secondary:hover { background: var(--navy); color: var(--cream); }
+.btn-secondary:disabled { opacity: 0.4; cursor: default; background: var(--cream); color: var(--navy); }
+.game-viewer-controls { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.game-viewer-position { font-family: var(--font-block); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 2px; color: var(--navy); }
+.log-entry-clickable { cursor: pointer; transition: background 0.1s; }
+.log-entry-clickable:hover { background: var(--panel-tint); }
+.log-entry-clickable.active { background: var(--gold); color: var(--cream); border-left: 4px solid var(--navy); }
+.log-inning-sep { font-family: var(--font-block); font-size: 0.6rem; text-transform: uppercase; letter-spacing: 2px; color: var(--cream); background: var(--navy); padding: 5px 8px; margin: 10px 0 4px; position: sticky; top: 0; z-index: 1; }
+.log-entry-run { border-left: 4px solid var(--green); }
+.log-entry-strikeout { border-left: 4px solid var(--red); }
+.log-badge { display: inline-block; font-family: var(--font-block); font-size: 0.5rem; letter-spacing: 1px; text-transform: uppercase; padding: 1px 5px; margin-left: 6px; vertical-align: middle; }
+.log-badge-run { background: var(--green); color: var(--cream); }
+.game-result-clickable { cursor: pointer; transition: background 0.1s, box-shadow 0.1s; }
+.game-result-clickable:hover { background: var(--panel-tint); box-shadow: 2px 2px 0 var(--gold); }
 
 /* Personal collection stat summary */
 .pc-stats-summary { display: flex; gap: 16px; margin-bottom: 24px; }
@@ -205,3 +195,71 @@ a { color: var(--navy); text-decoration: none; }
 .toast-container { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 1000; }
 .toast { background: var(--navy); color: var(--cream); border: 2px solid var(--green); box-shadow: 3px 3px 0 var(--green-dark); padding: 12px 18px; font-family: var(--font-block); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; opacity: 0; transform: translateY(10px); transition: opacity 0.2s ease, transform 0.2s ease; }
 .toast.toast-visible { opacity: 1; transform: translateY(0); }
+
+/* Next-game lineup selection (View.NextGame + lineup-builder island) */
+.ng-hint { font-size: 0.8rem; color: var(--red); font-family: var(--font-block); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; }
+.nextgame-cols { display: flex; gap: 24px; align-items: flex-start; }
+.nextgame-pool { flex: 2; min-width: 0; }
+.nextgame-lineup { flex: 1; min-width: 280px; position: sticky; top: 16px; }
+
+/* Selectable card tiles: wrap the collection-style flip card (.pc-card-flip)
+ * so it keeps the exact look (front artwork + hover flip to stats). The wrapper
+ * adds click-to-select affordances and a "picked" badge. */
+.ng-card-grid { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; padding: 20px 0; }
+.ng-card { position: relative; cursor: pointer; }
+.ng-card.ng-selected .pc-card-flip { outline: 4px solid var(--gold); outline-offset: 3px; }
+.ng-card-badge { position: absolute; top: -8px; left: -8px; z-index: 3; display: none; background: var(--gold); color: var(--navy); font-family: var(--font-block); font-size: 0.55rem; letter-spacing: 1px; text-transform: uppercase; padding: 4px 7px; box-shadow: 2px 2px 0 var(--navy); }
+.ng-card.ng-selected .ng-card-badge { display: block; }
+.ng-card.ng-selected .ng-card-badge::after { content: "\2713 Picked"; }
+
+/* Batting order list (drag-reorderable) + pitcher slot */
+.ng-lineup { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ng-li { display: flex; align-items: center; gap: 10px; background: var(--cream); border: 2px solid var(--navy); padding: 8px 10px; cursor: grab; box-shadow: 2px 2px 0 var(--gold); }
+.ng-li:active { cursor: grabbing; }
+.ng-li-num { font-family: var(--font-block); background: var(--navy); color: var(--cream); width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; flex-shrink: 0; }
+.ng-li-name { font-family: var(--font-block); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; color: var(--navy); flex: 1; }
+.ng-li-remove { margin-left: auto; background: none; border: none; color: var(--red); font-size: 0.9rem; cursor: pointer; line-height: 1; padding: 2px 4px; }
+.ng-li-remove:hover { color: var(--navy); }
+.ng-lineup-empty, .ng-pitcher-empty { font-size: 0.7rem; color: var(--red); font-family: var(--font-block); text-transform: uppercase; letter-spacing: 1px; }
+.ng-pitcher-title { margin-top: 18px; }
+.ng-pitcher-slot { margin-top: 8px; min-height: 38px; border: 2px dashed var(--navy); padding: 8px 10px; display: flex; align-items: center; }
+.ng-pitcher-chip { display: flex; align-items: center; gap: 10px; width: 100%; }
+.nextgame-lineup #ng-submit { width: 100%; margin-top: 18px; }
+.nextgame-lineup #ng-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* SortableJS drag states */
+.sortable-ghost { opacity: 0.4; }
+.sortable-chosen { box-shadow: 3px 3px 0 var(--green); }
+
+/* Pitcher card second stat row spacing on the card back */
+.pc-stats-row-2 { margin-top: 4px; }
+
+/* Phone layout */
+@media (max-width: 640px) {
+  .nav-inner { flex-wrap: wrap; height: auto; padding: 8px 16px; row-gap: 6px; }
+  .nav-logo { font-size: 1.1rem; letter-spacing: 2px; }
+  .nav-links { order: 3; width: 100%; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
+  .nav-link { padding: 6px 0; }
+  .nav-username { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-logout-btn { padding: 6px 10px; }
+
+  .page-content { padding: 16px; }
+  .page-title { font-size: 1.25rem; letter-spacing: 2px; margin-bottom: 16px; }
+  .panel { padding: 14px; }
+
+  .info-grid { grid-template-columns: 1fr; }
+  .pc-stats-summary { flex-direction: column; gap: 0; }
+
+  .nextgame-cols { flex-direction: column; }
+  .nextgame-pool { width: 100%; }
+  .nextgame-lineup { position: static; min-width: 0; width: 100%; }
+  .ng-card-grid, .pc-cards-grid { gap: 16px; }
+  .ng-card .pc-card-flip, .pc-cards-grid .pc-card-flip { width: 150px; }
+
+  .game-main, .game-side { min-width: 0; flex-basis: 100%; }
+  .scoreboard { padding: 12px 14px; }
+
+  .auth-card { margin: 24px 16px; padding: 20px; }
+
+  .toast-container { left: 16px; right: 16px; bottom: 16px; }
+}

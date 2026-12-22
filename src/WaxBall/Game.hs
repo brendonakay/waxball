@@ -12,6 +12,7 @@ module WaxBall.Game
     defaultPitcher,
     pitchBallOrStrike,
     runPitch,
+    executeStrikeAction,
     isGameOver,
     Game,
     addBall,
@@ -30,7 +31,7 @@ module WaxBall.Game
   )
 where
 
-import Control.Monad (replicateM_, when)
+import Control.Monad (replicateM_, unless, when)
 import Control.Monad.State
 import Data.Aeson (FromJSON, ToJSON)
 import Data.Maybe (catMaybes, isJust)
@@ -93,25 +94,35 @@ data Log = Log
 
 type PitchLog = [Log]
 
-logPitchGameState :: Maybe Player -> StrikeAction -> Game ()
-logPitchGameState batter s = do
-  gs <- get
-  let log' =
+-- Append a log entry describing the pitch that was just thrown. `pre` is the
+-- game state captured *before* the pitch resolved. This matters when a pitch
+-- records the third out: by the time we log, addOut -> checkOuts -> nextHalfInning
+-- has already rolled the live state over to the next half-inning (outs/balls/
+-- bases reset, inning/half advanced). Logging the post state would file the
+-- inning-ending play under the *next* half-inning showing "Outs: 0". For such
+-- rollover pitches we instead describe the play within the half-inning it
+-- actually occurred in, with the out count that ended it.
+logPitchGameState :: GameState -> Maybe Player -> StrikeAction -> Game ()
+logPitchGameState pre batter s = do
+  post <- get
+  let rolledOver =
+        inning pre /= inning post || halfInning pre /= halfInning post
+      log' =
         Log
           { currentBatter_ = batter,
             strikeAction_ = s,
-            inning_ = inning gs,
-            halfInning_ = halfInning gs,
-            homeBatting_ = homeBatting gs,
-            awayBatting_ = awayBatting gs,
-            homeScore_ = homeScore gs,
-            awayScore_ = awayScore gs,
-            balls_ = balls gs,
-            strikes_ = strikes gs,
-            outs_ = outs gs,
-            bases_ = bases gs
+            inning_ = inning pre,
+            halfInning_ = halfInning pre,
+            homeBatting_ = homeBatting post,
+            awayBatting_ = awayBatting post,
+            homeScore_ = homeScore post,
+            awayScore_ = awayScore post,
+            balls_ = balls post,
+            strikes_ = strikes post,
+            outs_ = if rolledOver then outs pre + 1 else outs post,
+            bases_ = if rolledOver then bases pre else bases post
           }
-  modify $ \gs' -> gs' {pitchLog = log' : pitchLog gs}
+  modify $ \gs' -> gs' {pitchLog = log' : pitchLog gs'}
 
 data HalfInning
   = Bottom
@@ -259,10 +270,14 @@ addBall = do
   modify $ \gs -> gs {balls = balls gs + 1}
   checkBalls
 
+-- A pure count increment, mirroring the Lean model. The strikeout (the third
+-- strike retiring the batter) is handled explicitly in executeStrikeAction, not
+-- as a side effect of addStrike — analogous to how a walk is handled in the ball
+-- path rather than inside addBall.
 addStrike :: Game ()
-addStrike = debugStateChange "Adding a strike" $ do
-  modify $ \gs -> gs {strikes = strikes gs + 1}
-  checkStrikes
+addStrike = debugStateChange "Adding a strike" $
+  modify $
+    \gs -> gs {strikes = strikes gs + 1}
 
 clearBalls :: Game ()
 clearBalls = modify $ \gs -> gs {balls = 0}
@@ -298,7 +313,7 @@ cycleBattingOrder = do
         gs'
           { awayBatting =
               [ awayBatting gs !! (i `mod` length (awayBatting gs))
-                | i <- [1 .. length (awayBatting gs)]
+              | i <- [1 .. length (awayBatting gs)]
               ]
           }
     Bottom -> modify $
@@ -306,7 +321,7 @@ cycleBattingOrder = do
         gs'
           { homeBatting =
               [ homeBatting gs !! (i `mod` length (homeBatting gs))
-                | i <- [1 .. length (homeBatting gs)]
+              | i <- [1 .. length (homeBatting gs)]
               ]
           }
 
@@ -327,31 +342,24 @@ nextHalfInning = do
           homeWinning = homeScore gs > awayScore gs
           awayWinning = awayScore gs > homeScore gs
 
-      if currentInning >= 9 && homeWinning
-        then return () -- home team wins
-        else
-          if currentInning >= 9 && awayWinning
-            then return () -- away team wins
-            else modify $ \gs' ->
-              gs'
-                { inning = inning gs' + 1,
-                  outs = 0,
-                  balls = 0,
-                  bases = emptyBases,
-                  currentBatter = Nothing,
-                  halfInning = Top
-                }
+      unless (currentInning >= 9 && (homeWinning || awayWinning)) $
+        modify $ \gs' ->
+          gs'
+            { inning = inning gs' + 1,
+              outs = 0,
+              balls = 0,
+              bases = emptyBases,
+              currentBatter = Nothing,
+              halfInning = Top
+            }
 
 checkOuts :: Game ()
 checkOuts = do
   gs <- get
-  when (outs gs == 3) $ do
-    let currentInning = inning gs
-        awayWinning = awayScore gs > homeScore gs
-
-    if currentInning >= 9 && halfInning gs == Top && awayWinning
-      then return ()
-      else nextHalfInning
+  -- Three outs always retires the side. nextHalfInning itself decides whether
+  -- to actually advance or leave the game on a completed bottom half for
+  -- isGameOver to finish (it never advances past a decided game).
+  when (outs gs == 3) nextHalfInning
 
 checkScore :: Game ()
 checkScore = do
@@ -365,18 +373,20 @@ checkBalls = do
   gs <- get
   when (balls gs == 4) walkRunner
 
-checkStrikes :: Game ()
-checkStrikes = do
-  gs <- get
-  when (strikes gs == 3) addOut
-
+-- A game ends only in the bottom half of inning 9 or later. The home team
+-- always bats in the bottom of the 9th unless it is already ahead (it has
+-- clinched and need not bat). Concretely, with inning >= 9 and halfInning Bottom:
+--   * home leading           -> home wins (walk-off the instant they lead, or a
+--                               clinch carried over from the top half), or
+--   * away leading at 3 outs  -> the home half is complete and the away team wins.
+-- A tie is never game over: play continues into extra innings.
 isGameOver :: GameState -> Bool
 isGameOver gs =
-  let currentInning = inning gs
+  let homeWinning = homeScore gs > awayScore gs
       awayWinning = awayScore gs > homeScore gs
-      homeWinning = homeScore gs > awayScore gs
-   in (currentInning >= 9 && halfInning gs == Bottom && homeWinning)
-        || (currentInning >= 9 && halfInning gs == Top && awayWinning)
+   in inning gs >= 9
+        && halfInning gs == Bottom
+        && (homeWinning || (outs gs == 3 && awayWinning))
 
 runStrikeAction :: Int -> Int -> Game StrikeAction
 runStrikeAction a b = do
@@ -421,8 +431,20 @@ executeStrikeAction strikeAction = do
       runPopOut
       pure PopOut
     CalledStrike -> do
-      runCalledStrike
-      pure CalledStrike
+      gs <- get
+      -- A called strike with two strikes already is strike three: the batter is
+      -- out and the next batter comes up. Otherwise it just adds to the count.
+      if strikes gs >= 2
+        then do
+          runStrikeout
+          pure Strikeout
+        else do
+          addStrike
+          pure CalledStrike
+    -- Strikeout and Walk are synthesized in the strike/ball paths, never returned
+    -- by getPlayerStrikeAction, so they do not reach here; handle for totality.
+    Strikeout -> pure Strikeout
+    Walk -> pure Walk
     NoAction -> pure NoAction
 
 runPitch ::
@@ -431,22 +453,30 @@ runPitch ::
   Int ->
   Game StrikeAction
 runPitch p a b = do
-  gs <- get
-  let batter = currentBatter gs
+  pre <- get
+  let batter = currentBatter pre
   case p of
     Ball -> do
       addBall
-      -- NoAction will stand for a ball.
-      -- I should look into a better abstraction.
-      logPitchGameState batter NoAction
-      pure NoAction
+      -- A fourth ball (balls were 3 before this pitch) completes a walk and sends
+      -- the batter to first; otherwise it is just a ball. NoAction stands for a
+      -- plain ball.
+      let action = if balls pre == 3 then Walk else NoAction
+      logPitchGameState pre batter action
+      pure action
     Strike -> do
       s <- runStrikeAction a b
-      logPitchGameState batter s
+      logPitchGameState pre batter s
       pure s
 
-runCalledStrike :: Game ()
-runCalledStrike = addStrike
+-- A strikeout retires the batter just like any other out: record the out, clear
+-- the count, and bring up the next batter.
+runStrikeout :: Game ()
+runStrikeout = do
+  addOut
+  clearStrikes
+  clearBalls
+  batterUp
 
 -- Runners advance 1 base
 runFieldingError :: Game ()
@@ -457,11 +487,17 @@ runFieldingError = do
 runFlyOut :: Game () -- TODO: Add sac fly
 runFlyOut = do
   addOut
+  -- Retiring the batter ends the at-bat: clear the count so the next batter
+  -- starts fresh (mirrors the hit/walk runners).
+  clearStrikes
+  clearBalls
   batterUp
 
 runGroundOut :: Game ()
 runGroundOut = do
   addOut -- TODO: Add doubleplay
+  clearStrikes
+  clearBalls
   batterUp
 
 runHitByPitch :: Game ()
@@ -530,6 +566,8 @@ runHomeRun = do
 runPopOut :: Game ()
 runPopOut = do
   addOut
+  clearStrikes
+  clearBalls
   batterUp
 
 data StrikeAction
@@ -543,6 +581,8 @@ data StrikeAction
   | HomeRun
   | PopOut
   | CalledStrike
+  | Strikeout
+  | Walk
   | NoAction
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
 

@@ -45,8 +45,6 @@ maintainer:         bak04280@gmail.com
 category:           Game
 build-type:         Simple
 
--- Extra doc files to be distributed with the package, such as a CHANGELOG or a README.
-extra-doc-files:    CHANGELOG.md
 
 -- Extra source files to be distributed with the package, such as examples, or a tutorial module.
 -- extra-source-files:
@@ -54,6 +52,7 @@ extra-doc-files:    CHANGELOG.md
 common warnings
     ghc-options: -Wall
                  -threaded
+                 -fwrite-ide-info
 
 library
     import:           warnings
@@ -67,44 +66,34 @@ library
                     , View.Game
                     , View.Games
                     , View.Season
-                    , View.Config
                     , View.User
+                    , View.Card
                     , View.PersonalCollection
+                    , View.NextGame
                     , View.Auth
+                    , View.Attr
                     , API.Routes
                     , API.Handlers
                     , User.AuthenticatedUser
                     , User.Auth
                     , User.Seed
-    build-depends:    base ^>=4.18.2.1
+    build-depends:    base >=4.18 && <5
                     , random
                     , mtl
-                    , brick
                     , text
-                    , vty
                     , aeson
                     , bytestring
-                    , transformers
                     , blaze-html
-                    , blaze-markup
                     , blaze-htmx
-                    , scotty
                     , servant-server
                     , servant-blaze
                     , servant-auth
                     , servant-auth-server
-                    , http-types
-                    , warp
-                    , wai
                     , wai-app-static
                     , sqlite-simple
                     , cryptonite
                     , memory
-                    , containers
                     , base64-bytestring
-                    , cookie
-                    , jose
-                    , time
     default-language: Haskell2010
 
 executable waxball
@@ -112,7 +101,7 @@ executable waxball
     main-is:          Main.hs
     hs-source-dirs:   app
     default-language: Haskell2010
-    build-depends:    base ^>=4.18.2.1
+    build-depends:    base >=4.18 && <5
                     , waxball
                     , jose
                     , sqlite-simple
@@ -121,23 +110,21 @@ executable waxball
                     , servant-auth-server
 
 test-suite spec
+    import:           warnings
     type:             exitcode-stdio-1.0
     main-is:          Main.hs
     hs-source-dirs:   test
     other-modules:    DiffTest
-    build-depends:    base ^>=4.18.2.1
+    build-depends:    base >=4.18 && <5
                     , waxball
                     , hspec
                     , QuickCheck
                     , mtl
-                    , random
                     , aeson
                     , bytestring
-                    , transformers
                     , process
                     , directory
     default-language: Haskell2010
-    ghc-options:      -Wall -threaded
 
 executable util
     -- Import common warning flags.
@@ -147,7 +134,7 @@ executable util
     main-is:          Util.hs
 
     -- Other library packages from which modules are imported.
-    build-depends:    base ^>=4.18.2.1
+    build-depends:    base >=4.18 && <5
                     , sqlite-simple
                     , text
                     , directory

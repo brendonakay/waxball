@@ -7,15 +7,15 @@ import Crypto.Hash (Digest, SHA256, hash)
 import Data.ByteArray (convert)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Base64 as B64
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Database.SQLite.Simple
 import GHC.Generics
-import Servant.Auth.Server (AuthResult (..), BasicAuthData (..), FromBasicAuthData (..))
 import User.AuthenticatedUser (AuthenticatedUser (..))
 import User.Seed (assignStarterPack)
-import WaxBall.Card (Card (..), Class (..), Special (..), Type (..))
+import WaxBall.Card (Card (..), Class (..), PitchingStats (..), Special (..), Type (..))
 import WaxBall.Game (Player)
 import qualified WaxBall.Game as Game
 
@@ -72,25 +72,43 @@ parseClass "INSERT" = Insert
 parseClass "PARALLEL" = Parallel
 parseClass _ = Base -- Default fallback
 
--- Database representation for Card with flattened Player data
-data DbCard = DbCard
-  { dbCardId :: Int,
-    dbCardNumber :: Text,
-    dbCardTeam :: Text,
-    dbCardClass :: Text,
-    dbCardSpecial :: Maybe Text,
-    -- Player fields
-    dbPlayerName :: Text,
-    dbPlayerNumber :: Int,
-    dbPlayerBattingAverage :: Double,
-    dbPlayerOnBasePercentage :: Double,
-    dbPlayerSluggingPercentage :: Double
+-- A card paired with its player's DB id and (for pitchers) the display-only
+-- pitching flavor stats. Used by both the personal-collection page and the
+-- next-game selection page: the player id is posted back to build a lineup, and
+-- the pitching stats drive the pitcher-card rendering.
+data CardView = CardView
+  { cvPlayerId :: Int,
+    cvCard :: Card,
+    cvPitching :: Maybe PitchingStats
   }
   deriving (Show, Eq, Generic)
 
-instance FromRow DbCard where
+-- Database row backing a CardView: the card columns flattened together with the
+-- joined player's columns (including the nullable pitching flavor stats).
+data DbCardView = DbCardView
+  { dcvCardId :: Int,
+    dcvCardNumber :: Text,
+    dcvCardTeam :: Text,
+    dcvCardClass :: Text,
+    dcvCardSpecial :: Maybe Text,
+    dcvPlayerId :: Int,
+    dcvPlayerName :: Text,
+    dcvPlayerNumber :: Int,
+    dcvBattingAverage :: Double,
+    dcvOnBasePercentage :: Double,
+    dcvSluggingPercentage :: Double,
+    dcvEra :: Maybe Double,
+    dcvWins :: Maybe Int,
+    dcvLosses :: Maybe Int,
+    dcvStrikeouts :: Maybe Int,
+    dcvWhip :: Maybe Double,
+    dcvInningsPitched :: Maybe Double
+  }
+  deriving (Show, Eq, Generic)
+
+instance FromRow DbCardView where
   fromRow =
-    DbCard
+    DbCardView
       <$> field
       <*> field
       <*> field
@@ -101,24 +119,47 @@ instance FromRow DbCard where
       <*> field
       <*> field
       <*> field
+      <*> field
+      <*> field
+      <*> field
+      <*> field
+      <*> field
+      <*> field
+      <*> field
 
--- Convert DbCard to Card
-dbCardToCard :: DbCard -> Card
-dbCardToCard dbCard =
-  Card
-    { WaxBall.Card.id = dbCardId dbCard,
-      WaxBall.Card.number = T.unpack $ dbCardNumber dbCard,
-      player =
-        Game.Player
-          { Game.name = T.unpack $ dbPlayerName dbCard,
-            Game.number = dbPlayerNumber dbCard,
-            Game.battingAverage = dbPlayerBattingAverage dbCard,
-            Game.onBasePercentage = dbPlayerOnBasePercentage dbCard,
-            Game.sluggingPercentage = dbPlayerSluggingPercentage dbCard,
-            Game.era = Nothing
+-- Convert a DbCardView to a CardView. A player with an era is a pitcher, so its
+-- pitching flavor stats are surfaced; position players get Nothing.
+dbCardViewToCardView :: DbCardView -> CardView
+dbCardViewToCardView d =
+  CardView
+    { cvPlayerId = dcvPlayerId d,
+      cvCard =
+        Card
+          { WaxBall.Card.id = dcvCardId d,
+            WaxBall.Card.number = T.unpack $ dcvCardNumber d,
+            player =
+              Game.Player
+                { Game.name = T.unpack $ dcvPlayerName d,
+                  Game.number = dcvPlayerNumber d,
+                  Game.battingAverage = dcvBattingAverage d,
+                  Game.onBasePercentage = dcvOnBasePercentage d,
+                  Game.sluggingPercentage = dcvSluggingPercentage d,
+                  Game.era = dcvEra d
+                },
+            team = T.unpack $ dcvCardTeam d,
+            cardType = Type (parseClass $ dcvCardClass d) (parseSpecial $ dcvCardSpecial d)
           },
-      team = T.unpack $ dbCardTeam dbCard,
-      cardType = Type (parseClass $ dbCardClass dbCard) (parseSpecial $ dbCardSpecial dbCard)
+      cvPitching = case dcvEra d of
+        Just _ ->
+          Just $
+            PitchingStats
+              { psWins = fromMaybe 0 (dcvWins d),
+                psLosses = fromMaybe 0 (dcvLosses d),
+                psStrikeouts = fromMaybe 0 (dcvStrikeouts d),
+                psWhip = fromMaybe 0 (dcvWhip d),
+                psInningsPitched = fromMaybe 0 (dcvInningsPitched d)
+              }
+        Nothing -> Nothing
     }
 
 -- Login credentials
@@ -171,19 +212,36 @@ findUserByUsername conn username = do
     [user] -> return $ Just user
     _ -> return Nothing
 
--- Fetch user's personal collection of cards
-fetchUserCards :: Connection -> Int -> IO [Card]
-fetchUserCards conn userId = do
-  dbCards <-
+-- Fetch a user's personal collection as CardViews (card + player id + pitching
+-- flavor stats). Shared by the personal-collection page and the next-game
+-- selection page.
+fetchUserCardViews :: Connection -> Int -> IO [CardView]
+fetchUserCardViews conn userId = do
+  rows <-
     query
       conn
       "SELECT c.id, c.number, c.team, c.card_class, c.special, \
-      \       p.name, p.number, p.batting_average, p.on_base_percentage, p.slugging_percentage \
+      \       p.id, p.name, p.number, p.batting_average, p.on_base_percentage, p.slugging_percentage, \
+      \       p.era, p.wins, p.losses, p.strikeouts, p.whip, p.innings_pitched \
       \FROM cards c \
       \JOIN players p ON c.player_id = p.id \
       \WHERE c.user_id = ?"
       (Only userId)
-  return $ map dbCardToCard dbCards
+  return $ map dbCardViewToCardView rows
+
+-- Load players by id, preserving the given order. Used to rebuild a chosen
+-- batting lineup (and starting pitcher) from the ids posted by the next-game
+-- page. era is read, so a selected pitcher keeps its ERA for the simulation.
+loadPlayersByIds :: Connection -> [Int] -> IO [Player]
+loadPlayersByIds conn ids = concat <$> mapM loadOne ids
+  where
+    loadOne pid =
+      query
+        conn
+        "SELECT name, number, batting_average, on_base_percentage, slugging_percentage, era \
+        \FROM players WHERE id = ?"
+        (Only pid) ::
+        IO [Player]
 
 -- Authenticate user with credentials
 authenticateUser :: Connection -> LoginCredentials -> IO (Maybe AuthenticatedUser)
@@ -242,15 +300,3 @@ validateRegistration conn regData = do
               if emailInUse
                 then return $ Left "Email already exists"
                 else return $ Right ()
-
--- FromBasicAuthData instance for AuthenticatedUser
--- This is a dummy instance since we use AuthCheck in Main.hs with database access
-instance FromBasicAuthData AuthenticatedUser where
-  fromBasicAuthData _ _ = return NoSuchUser -- This will never be called due to AuthCheck
-
--- Authentication check function for servant-auth
--- This function will be used to create the authentication context
-authCheck :: Connection -> BasicAuthData -> IO (Maybe AuthenticatedUser)
-authCheck conn (BasicAuthData username password) = do
-  let creds = LoginCredentials (TE.decodeUtf8 username) (TE.decodeUtf8 password)
-  authenticateUser conn creds

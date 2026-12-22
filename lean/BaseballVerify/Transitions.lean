@@ -160,11 +160,15 @@ def nextHalfInningFromBottom (gs : GameState) : GameState :=
 -- Game-over predicate (mirrors isGameOver, Game.hs:355)
 -- ---------------------------------------------------------------------------
 
--- Returns true when the game has a winner and is in inning ≥ 9.
+-- A game ends only in the bottom half of inning ≥ 9. The home team always bats
+-- in the bottom of the 9th unless it is already ahead (clinched). With inning ≥ 9
+-- and halfInning Bottom: home leading → home wins (walk-off / clinch); away
+-- leading at 3 outs → home half complete, away wins. A tie is never game over
+-- (extra innings).
 def isGameOver (gs : GameState) : Bool :=
   let homeWinning := gs.homeScore > gs.awayScore
   let awayWinning := gs.awayScore > gs.homeScore
-  (gs.inning ≥ 9 && gs.halfInning == .Bottom && homeWinning) ||
-  (gs.inning ≥ 9 && gs.halfInning == .Top    && awayWinning)
+  gs.inning ≥ 9 && gs.halfInning == .Bottom &&
+    (homeWinning || (gs.outs == 3 && awayWinning))
 
 end BaseballVerify

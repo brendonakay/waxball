@@ -175,8 +175,17 @@ main = hspec $ do
       isGameOver (newGameState {inning = 9, halfInning = Bottom, homeScore = 5, awayScore = 3})
         `shouldBe` True
 
-    it "away wins: inning >= 9, Top, awayScore > homeScore" $
+    -- Regression (bug fix): the away team leading in the TOP of the 9th must NOT
+    -- end the game — the home team still gets to bat in the bottom half. A game
+    -- can only end in a bottom half.
+    it "not over: inning >= 9, Top, away winning (home still bats in bottom)" $
       isGameOver (newGameState {inning = 9, halfInning = Top, awayScore = 5, homeScore = 3})
+        `shouldBe` False
+
+    -- Away leads after a *completed* bottom half (3 outs) → the home team failed
+    -- to answer, so the away team wins.
+    it "away wins: inning >= 9, Bottom, away winning, 3 outs (home half complete)" $
+      isGameOver (newGameState {inning = 9, halfInning = Bottom, awayScore = 5, homeScore = 3, outs = 3})
         `shouldBe` True
 
     it "not over: tie game inning 9 Bottom" $
@@ -187,9 +196,9 @@ main = hspec $ do
       isGameOver (newGameState {inning = 8, halfInning = Bottom, homeScore = 5, awayScore = 3})
         `shouldBe` False
 
-    -- isGameOver is only consulted mid-inning; away-wins-at-bottom is handled
-    -- by nextHalfInning, not isGameOver.
-    it "not over via isGameOver: inning 9 Bottom away winning (handled by nextHalfInning)" $
+    -- Mid-bottom-9 with away still ahead (outs < 3): the home team is still
+    -- batting, so the game is not yet over.
+    it "not over: inning 9 Bottom away winning, outs < 3 (home still batting)" $
       isGameOver (newGameState {inning = 9, halfInning = Bottom, awayScore = 5, homeScore = 3})
         `shouldBe` False
 
@@ -222,6 +231,42 @@ main = hspec $ do
       let extraInnings = awayWinsInNinth {inning = 11, awayScore = 7, homeScore = 6}
       gs' <- execGame extraInnings addOut
       inning gs' `shouldBe` 11
+
+  -- -------------------------------------------------------------------------
+  -- Strikeout: a third called strike must retire the batter — record an out,
+  -- clear the count, and bring up the next batter. Regression for the bug where
+  -- the strikeout victim stayed at the plate with the count stuck at 3 strikes.
+  -- -------------------------------------------------------------------------
+  describe "strikeout (third called strike)" $ do
+    let mkPlayer n = Player ("P" ++ show n) n 0.25 0.300 0.400 Nothing
+        lineup = [mkPlayer 1, mkPlayer 2, mkPlayer 3]
+        -- A distinct batter (P9) is at the plate with two strikes; the lineup
+        -- head (P1) is the next batter due up.
+        twoStrikes =
+          newGameState
+            { awayBatting = lineup,
+              halfInning = Top,
+              currentBatter = Just (mkPlayer 9),
+              strikes = 2,
+              balls = 1,
+              outs = 0
+            }
+
+    it "records an out" $ do
+      gs' <- execGame twoStrikes (executeStrikeAction CalledStrike)
+      outs gs' `shouldBe` 1
+
+    it "clears the ball/strike count" $ do
+      gs' <- execGame twoStrikes (executeStrikeAction CalledStrike)
+      (balls gs', strikes gs') `shouldBe` (0, 0)
+
+    it "brings up the next batter (retires the strikeout victim)" $ do
+      gs' <- execGame twoStrikes (executeStrikeAction CalledStrike)
+      currentBatter gs' `shouldBe` Just (mkPlayer 1)
+
+    it "a first or second called strike just adds to the count (no out)" $ do
+      gs' <- execGame (twoStrikes {strikes = 0}) (executeStrikeAction CalledStrike)
+      (strikes gs', outs gs', currentBatter gs') `shouldBe` (1, 0, Just (mkPlayer 9))
 
   -- -------------------------------------------------------------------------
   -- Differential Random Testing (Lean reference oracle)

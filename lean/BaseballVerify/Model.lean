@@ -48,6 +48,8 @@ inductive StrikeAction
   | HomeRun
   | PopOut
   | CalledStrike
+  | Strikeout
+  | Walk
   | NoAction
 deriving Repr, DecidableEq
 

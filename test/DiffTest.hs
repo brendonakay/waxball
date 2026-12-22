@@ -15,7 +15,7 @@
 
 module DiffTest (runDiffTests) where
 
-import Control.Monad (when)
+import Control.Monad (unless)
 import Control.Monad.State (runStateT)
 import qualified Data.Aeson as Aeson
 import qualified Data.ByteString.Lazy.Char8 as BLC
@@ -113,12 +113,12 @@ runDiffTest binPath cmd action states = do
   let triples = zip3 states hsResults leanMaybes
       divergences =
         [ (gs, hs, ml)
-          | (gs, hs, ml) <- triples,
-            case ml of
-              Nothing -> True -- parse failure counts as divergence
-              Just lr -> hs /= lr
+        | (gs, hs, ml) <- triples,
+          case ml of
+            Nothing -> True -- parse failure counts as divergence
+            Just lr -> hs /= lr
         ]
-  when (not (null divergences)) $ do
+  unless (null divergences) $ do
     let (gs, hs, ml) = head divergences
     expectationFailure $
       "Divergence for command '"
@@ -205,7 +205,7 @@ runDiffTests binPath = do
             divergences =
               [ (hs, ml) | (hs, ml) <- pairs, case ml of Nothing -> True; Just lr -> hs /= lr
               ]
-        when (not (null divergences)) $ do
+        unless (null divergences) $ do
           let (hs, ml) = head divergences
           expectationFailure $
             "isGameOver divergence: Haskell="

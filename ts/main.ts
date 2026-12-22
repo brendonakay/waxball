@@ -7,19 +7,25 @@
 
 import { qsa, onReady } from "./lib/dom";
 import { redirect } from "./behaviors/redirect";
+import { scrollActive } from "./behaviors/scrollActive";
+import { lineupBuilder } from "./behaviors/lineupBuilder";
 import { registerToastListener } from "./behaviors/toast";
 
 type Behavior = (el: HTMLElement) => void;
 
 const behaviors: Record<string, Behavior> = {
   redirect,
+  "scroll-active": scrollActive,
+  "lineup-builder": lineupBuilder,
 };
 
 const PROCESSED = "data-behavior-init";
 
 /** Attach behaviors to every not-yet-initialized island under `root`. */
 const scan = (root: ParentNode): void => {
-  for (const el of qsa<HTMLElement>("[data-behavior]", root)) {
+  const islands = qsa<HTMLElement>("[data-behavior]", root);
+  if (root instanceof HTMLElement && root.matches("[data-behavior]")) islands.unshift(root);
+  for (const el of islands) {
     if (el.hasAttribute(PROCESSED)) continue;
     const behavior = behaviors[el.getAttribute("data-behavior") ?? ""];
     if (!behavior) continue;

@@ -42,11 +42,6 @@ getCurrentVersion conn = do
     [Only version] -> return version
     _ -> return 0
 
--- Set database schema version
-setVersion :: Connection -> Int -> IO ()
-setVersion conn version = do
-  execute_ conn $ Query $ "PRAGMA user_version = " <> T.pack (show version)
-
 -- Parse migration filename to extract version and description
 parseMigrationFile :: FilePath -> Maybe Migration
 parseMigrationFile filename
@@ -214,11 +209,11 @@ generateCardNumber = do
 
 -- Insert a player into the database and return the player ID
 insertPlayer :: Connection -> (Text, Int, Text) -> (Double, Double, Double) -> IO Int
-insertPlayer conn (playerName, playerNum, _) (avg, obp, slg) = do
+insertPlayer conn (playerName, playerNum, team) (avg, obp, slg) = do
   execute
     conn
-    "INSERT INTO players (name, number, batting_average, on_base_percentage, slugging_percentage) VALUES (?, ?, ?, ?, ?)"
-    (playerName, playerNum, avg, obp, slg)
+    "INSERT INTO players (name, number, team, batting_average, on_base_percentage, slugging_percentage) VALUES (?, ?, ?, ?, ?, ?)"
+    (playerName, playerNum, team, avg, obp, slg)
   lastId <- lastInsertRowId conn
   return $ fromIntegral lastId
 
@@ -275,7 +270,7 @@ generateUserPersonalCollection dbPath userId = do
       )
       (zip [1 ..] (zip3 playerData cardTypes specials))
 
-    putStrLn $ "✓ Successfully generated 18 test cards!"
+    putStrLn "✓ Successfully generated 18 test cards!"
 
     -- Print summary
     putStrLn "\nCard Distribution:"

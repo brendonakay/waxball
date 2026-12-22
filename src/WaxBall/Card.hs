@@ -29,6 +29,18 @@ data Class = Base | Insert | Parallel
 data Type = Type Class (Maybe Special)
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
+-- Display-only pitching "flavor" stats shown on a pitcher card's back.
+-- These do not feed the simulation (only the player's era does); they exist so
+-- pitcher cards carry a realistic stat line. Present only for pitcher cards.
+data PitchingStats = PitchingStats
+  { psWins :: Int,
+    psLosses :: Int,
+    psStrikeouts :: Int,
+    psWhip :: Double,
+    psInningsPitched :: Double
+  }
+  deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
 data Set = Set
   { name :: String,
     list :: [Card]

@@ -8,7 +8,11 @@
     "build": "tsc --noEmit && esbuild ts/main.ts --bundle --minify --format=esm --target=es2020 --outfile=static/js/app.js",
     "dev": "esbuild ts/main.ts --bundle --sourcemap --format=esm --target=es2020 --watch --outfile=static/js/app.js"
   },
+  "dependencies": {
+    "sortablejs": "^1.15.2"
+  },
   "devDependencies": {
+    "@types/sortablejs": "^1.15.8",
     "esbuild": "^0.25.0",
     "typescript": "^5.6.0"
   }

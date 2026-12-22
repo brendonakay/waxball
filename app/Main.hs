@@ -9,8 +9,6 @@ import Database.SQLite.Simple (open)
 import Network.Wai.Handler.Warp (run)
 import Servant (Context (..))
 import Servant.Auth.Server as SAS
-import User.Auth ()
-import User.Seed (seedDatabase)
 import WaxBall.Game (defaultPitcher)
 import WaxBall.Season (newSeasonState)
 
@@ -20,8 +18,8 @@ main = do
   putStrLn "=== Initializing Baseball Game ==="
   dbConn <- open "app.db"
   putStrLn "Database connected!"
-  seedDatabase dbConn
-  putStrLn "Database seeded!"
+  -- Schema and the player roster are provisioned by the SQL migrations
+  -- (run `cabal run util -- db-init app.db`), not seeded here.
 
   -- Initialize empty season state
   let emptySeasonState = newSeasonState [] [] defaultPitcher defaultPitcher -- Start with empty teams

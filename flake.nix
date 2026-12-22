@@ -3,16 +3,20 @@
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    # Pinned: DiffTest uses String.trim, removed in later lean4.
+    nixpkgs-lean.url = "github:nixos/nixpkgs/5e4fbfb6b3de1aa2872b76d49fafc942626e2add";
 
   };
   outputs =
-    { self, nixpkgs, ... }:
+    { self, nixpkgs, nixpkgs-lean, ... }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfree = true;
       };
+      hpkgs = pkgs.haskell.packages.ghc912;
+      lean4 = nixpkgs-lean.legacyPackages.${system}.lean4;
     in
     {
       # Build the Lean DiffTest oracle binary using nixpkgs' lean4.
@@ -27,7 +31,7 @@
             !(pkgs.lib.hasInfix "/.lake/" path);
         };
 
-        nativeBuildInputs = [ pkgs.lean4 ];
+        nativeBuildInputs = [ lean4 ];
 
         postPatch = ''
           # Remove the elan toolchain pin so lake uses the nixpkgs lean4
@@ -50,27 +54,21 @@
       devShells."${system}".default =
         pkgs.mkShell {
           inputsFrom = [ pkgs ];
-          buildInputs = [
-            # Override SQLite to enable readline
-            (pkgs.sqlite.overrideAttrs (old: {
-              configureFlags = old.configureFlags or [ ] ++ [ "--enable-readline" ];
-              buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.readline ];
-            }))
-          ];
+          buildInputs = [ pkgs.sqlite-interactive ];
           packages = with pkgs; [
-            ghc
+            hpkgs.ghc
             cabal-install
-            haskell-language-server
-            haskellPackages.hlint
+            hpkgs.haskell-language-server
+            hpkgs.hlint
+            hpkgs.weeder
             haskellPackages.ghcid
             haskellPackages.ormolu
-            libz
+            zlib
             jq
             elan
             lean4
           ];
           LD_LIBRARY_PATH = with pkgs; "${freeglut}/lib";
-          SQLITE_FLAGS = "--enable-readline";
         };
     };
 }

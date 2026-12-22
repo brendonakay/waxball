@@ -1,12 +1,13 @@
 {-# LANGUAGE DataKinds #-}
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TypeOperators #-}
 
 module API.Routes where
 
 import API.Handlers
-  ( advanceSeasonGameDataFrame,
-    gameFrameHandler,
+  ( gameFrameHandler,
+    gameViewHandler,
     gamesPageHandler,
     loginHandler,
     loginPageHandler,
@@ -14,11 +15,9 @@ import API.Handlers
     nextSeasonGameHandler,
     personalCollectionPageHandler,
     registerHandler,
-    seasonConfigPageHandler,
     seasonPageHandler,
     startNewSeasonHandler,
     startSeasonGameHandler,
-    updateSeasonPlayerHandler,
     userPageHandler,
   )
 import Database.SQLite.Simple (Connection)
@@ -29,6 +28,8 @@ import qualified Servant.Auth.Server as SAS
 import Servant.HTML.Blaze (HTML)
 import Text.Blaze.Html (Html)
 import User.AuthenticatedUser (AuthenticatedUser)
+import WaiAppStatic.Storage.Filesystem (defaultWebAppSettings)
+import WaiAppStatic.Types (MaxAge (NoCache), StaticSettings (..))
 import WaxBall.Season (SeasonRef)
 
 -- API Types
@@ -65,18 +66,14 @@ type ProtectedAPI =
            -- Containers & Data
            -- /start-season (start a new 10-game season)
            :<|> "start-season" :> Post '[HTML] Html
-           -- /season-config (team configuration page for current season)
-           :<|> "season-config" :> Get '[HTML] Html
-           -- /start-game (starts next game in season with configured teams)
-           :<|> "start-game" :> Post '[HTML] Html
-           -- /game-data (auto-advances current game state)
-           :<|> "game-data" :> Get '[HTML] Html
-           -- /next-game (starts the next game in the season)
-           :<|> "next-game" :> Post '[HTML] Html
-           -- /update-player (updates a single player in season)
-           :<|> "update-player"
+           -- /start-game (starts next game in season with the selected lineup)
+           :<|> "start-game"
              :> ReqBody '[FormUrlEncoded] [(String, String)]
-             :> Post '[HTML] (Headers '[Header "HX-Trigger" String] Html)
+             :> Post '[HTML] Html
+           -- /game-view (renders a completed game's board at a given log step)
+           :<|> "game-view" :> QueryParam "game" Int :> QueryParam "step" Int :> Get '[HTML] Html
+           -- /next-game (renders the card-based lineup selection for the next game)
+           :<|> "next-game" :> Post '[HTML] Html
        )
 
 -- Combined API
@@ -92,7 +89,7 @@ publicServer dbConn cookieSettings jwtSettings =
     :<|> loginHandler dbConn cookieSettings jwtSettings
     :<|> registerHandler dbConn
     :<|> logoutHandler
-    :<|> serveDirectoryWebApp "static"
+    :<|> serveDirectoryWith (defaultWebAppSettings "static") {ssMaxAge = NoCache}
 
 -- Protected server handlers
 protectedServer ::
@@ -106,11 +103,9 @@ protectedServer ::
         :<|> "games" :> Get '[HTML] Html
         :<|> "game-frame" :> Get '[HTML] Html
         :<|> "start-season" :> Post '[HTML] Html
-        :<|> "season-config" :> Get '[HTML] Html
-        :<|> "start-game" :> Post '[HTML] Html
-        :<|> "game-data" :> Get '[HTML] Html
+        :<|> "start-game" :> ReqBody '[FormUrlEncoded] [(String, String)] :> Post '[HTML] Html
+        :<|> "game-view" :> QueryParam "game" Int :> QueryParam "step" Int :> Get '[HTML] Html
         :<|> "next-game" :> Post '[HTML] Html
-        :<|> "update-player" :> ReqBody '[FormUrlEncoded] [(String, String)] :> Post '[HTML] (Headers '[Header "HX-Trigger" String] Html)
     )
 protectedServer dbConn seasonRef (Authenticated user) =
   userPageHandler user seasonRef
@@ -119,12 +114,22 @@ protectedServer dbConn seasonRef (Authenticated user) =
     :<|> gamesPageHandler user
     :<|> gameFrameHandler user seasonRef
     :<|> startNewSeasonHandler dbConn user seasonRef
-    :<|> seasonConfigPageHandler user seasonRef
-    :<|> startSeasonGameHandler seasonRef
-    :<|> advanceSeasonGameDataFrame user seasonRef
-    :<|> nextSeasonGameHandler user seasonRef
-    :<|> (\formData -> updateSeasonPlayerHandler user seasonRef formData)
-protectedServer _ _ _ = throwAll err401
+    :<|> startSeasonGameHandler dbConn user seasonRef
+    :<|> gameViewHandler user seasonRef
+    :<|> nextSeasonGameHandler dbConn user seasonRef
+protectedServer _ _ _ = throwAll toLogin
+
+-- Unauthenticated: Refresh sends page loads to login, HX-Redirect does the same for htmx requests.
+toLogin :: ServerError
+toLogin =
+  err401
+    { errHeaders =
+        [ ("Refresh", "0; url=/"),
+          ("HX-Redirect", "/"),
+          ("Content-Type", "text/html; charset=utf-8")
+        ],
+      errBody = "<a href=\"/\">Session expired. Log in again.</a>"
+    }
 
 -- Combined server
 server :: Connection -> SeasonRef -> SAS.CookieSettings -> SAS.JWTSettings -> Server API

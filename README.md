@@ -17,11 +17,18 @@ game.
 ## AI Usage Policy
 
 I currently use Claude Code to assist in the research and development of this
-project. At the time of writing I am strictly using the Opus 4.6 model with the
-Claude Code CLI tool.
+project. At the time of writing I am strictly using the Opus with the Claude
+Code CLI harness.
 
-I try to write the README and other human-readable content myself, but if I'm
-being honest, I'll probably have Claude do some Mermaid diagrams or something.
+I try to write the README and other human-readable content myself. Sometimes I
+let the LLM assist with generating diagrams and drawings.
+
+### Personal Note
+
+I am a bit conflicted with the use of AI. Claude Code has helped nudge this
+project forward in a significant way. I cannot deny that. But I do not approve
+of ungoverned, full use of AI. I also do not support the clowns running the AI
+companies, or the public messaging and media of those companies.
 
 ## Did you say "Formally verified" at the top there?
 
@@ -96,6 +103,7 @@ section below.
 - [ ] Formalize more of the GameState functions and clean up unused game logic.
   Can go hand in hand with the above.
 - [ ] Persistence. Postgres or something.
+- [ ] Clean up dead code.
 
 ### Game
 
@@ -107,7 +115,6 @@ Each Game module should live in `src/Game/`
 - [ ] Simulator Something to simulate entire seasons/games
 - [ ] League
 - [ ] Game
-  - Player errors
 
 ### UI
 
@@ -138,8 +145,8 @@ Each Game module should live in `src/Game/`
 - [ ] Cloud hosted.
 - [x] Authentication / user base.
 - [x] SQLite for persistence.
-- [ ] Formal verification of core game logic (Lean 4).
-  - [ ] Add Pitcher proofs: model `homePitcher`/`awayPitcher` in the Lean
+- [x] Formal verification of core game logic (Lean 4).
+  - [.] Add Pitcher proofs: model `homePitcher`/`awayPitcher` in the Lean
         `GameState` and prove the count/out/scoring transitions preserve them
         (field isolation). The differential oracle currently echoes these fields
         back verbatim from the input as a stop-gap so the round-trip stays a

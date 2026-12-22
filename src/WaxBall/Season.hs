@@ -13,15 +13,13 @@ module WaxBall.Season
     WinningTeam (..),
     Season,
     newSeasonState,
+    setHomeLineup,
     startNextGame,
     recordGameResult,
     getCurrentSeasonState,
     isSeasonComplete,
-    getSeasonStats,
     runStartNextGame,
     runRecordGameResult,
-    advanceCurrentGame,
-    runAdvanceCurrentGame,
   )
 where
 
@@ -30,7 +28,6 @@ import Data.Aeson (FromJSON, ToJSON)
 import Data.IORef
 import GHC.Generics (Generic)
 import WaxBall.Game (AwayTeam, GameState (..), HomeTeam, Player, initialGameState, newGameState)
-import qualified WaxBall.State as GS (advanceGameState)
 
 -- State Transformer for Season logic (following WaxBall.Game pattern)
 type Season = StateT SeasonState IO
@@ -94,6 +91,12 @@ newSeasonState homeTeam' awayTeam' homePitcher' awayPitcher' =
       awayTeamStats = emptyTeamStats,
       currentGameState = Nothing
     }
+
+-- Override the home team's lineup and starting pitcher (e.g. from the cards the
+-- user picked on the next-game page). DuplicateRecordFields disambiguates the
+-- SeasonState fields from the same-named GameState fields by the value's type.
+setHomeLineup :: HomeTeam -> Player -> SeasonState -> SeasonState
+setHomeLineup lineup pitcher s = s {homeTeam = lineup, homePitcher = pitcher}
 
 -- Start the next game in the season (StateT version)
 startNextGame :: Season (Maybe GameState)
@@ -161,14 +164,6 @@ getCurrentSeasonState = readIORef
 isSeasonComplete :: SeasonState -> Bool
 isSeasonComplete seasonState = currentGameNumber seasonState > 10
 
--- Get season statistics summary
-getSeasonStats :: SeasonState -> (TeamStats, TeamStats, Int)
-getSeasonStats seasonState =
-  ( homeTeamStats seasonState,
-    awayTeamStats seasonState,
-    length (gameResults seasonState)
-  )
-
 -- Wrapper functions for IORef integration (following WaxBall.State pattern)
 runStartNextGame :: SeasonRef -> IO (Maybe GameState)
 runStartNextGame seasonRef = do
@@ -182,25 +177,3 @@ runRecordGameResult seasonRef finalGameState = do
   currentState <- readIORef seasonRef
   (_, newState) <- runStateT (recordGameResult finalGameState) currentState
   writeIORef seasonRef newState
-
--- Advance the current game by one step (StateT version)
-advanceCurrentGame :: Season (Maybe GameState)
-advanceCurrentGame = do
-  seasonState <- get
-  case currentGameState seasonState of
-    Nothing -> return Nothing -- No current game
-    Just gameState' -> do
-      -- Advance the game by one step using WaxBall.State functionality
-      gameRef <- liftIO $ newIORef gameState'
-      (_, advancedGameState) <- liftIO $ GS.advanceGameState gameRef
-      -- Update the season state with the advanced game
-      put $ seasonState {currentGameState = Just advancedGameState}
-      return (Just advancedGameState)
-
--- Wrapper function for IORef integration
-runAdvanceCurrentGame :: SeasonRef -> IO (Maybe GameState)
-runAdvanceCurrentGame seasonRef = do
-  currentState <- readIORef seasonRef
-  (result, newState) <- runStateT advanceCurrentGame currentState
-  writeIORef seasonRef newState
-  return result
