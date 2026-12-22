@@ -4,7 +4,7 @@ dist-*
 .ghc*
 
 # App related
-app.db
+app.db*
 
 # Front-end build
 node_modules/
@@ -13,3 +13,6 @@ static/js/app.js.map
 
 # Lake (Lean 4 build system)
 lean/.lake/
+
+# Nix build output
+result
