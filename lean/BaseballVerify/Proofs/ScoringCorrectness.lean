@@ -74,6 +74,32 @@ theorem homeRun_bottom_preserves_awayScore (gs : GameState)
     (runHomeRun gs).awayScore = gs.awayScore := by
   simp [runHomeRun, h]
 
+-- ---------------------------------------------------------------------------
+-- Base-rule plays (single, double, triple, walk, fielding error)
+-- ---------------------------------------------------------------------------
+
+-- In the top half, a base-rule play adds its scorers to the away score.
+theorem reachBase_scores_top (rule : Option Player → BasesState → BaseResult)
+    (gs : GameState) (h : gs.halfInning = .Top) :
+    (reachBase rule gs).awayScore = gs.awayScore + (rule gs.currentBatter gs.bases).2.length := by
+  simp [reachBase, h]
+
+theorem reachBase_top_preserves_homeScore (rule : Option Player → BasesState → BaseResult)
+    (gs : GameState) (h : gs.halfInning = .Top) :
+    (reachBase rule gs).homeScore = gs.homeScore := by
+  simp [reachBase, h]
+
+-- In the bottom half, a base-rule play adds its scorers to the home score.
+theorem reachBase_scores_bottom (rule : Option Player → BasesState → BaseResult)
+    (gs : GameState) (h : gs.halfInning = .Bottom) :
+    (reachBase rule gs).homeScore = gs.homeScore + (rule gs.currentBatter gs.bases).2.length := by
+  simp [reachBase, h]
+
+theorem reachBase_bottom_preserves_awayScore (rule : Option Player → BasesState → BaseResult)
+    (gs : GameState) (h : gs.halfInning = .Bottom) :
+    (reachBase rule gs).awayScore = gs.awayScore := by
+  simp [reachBase, h]
+
 -- occupiedCount is always between 0 and 3.
 theorem occupiedCount_le_three (b : BasesState) :
     occupiedCount b ≤ 3 := by

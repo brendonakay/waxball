@@ -7,6 +7,7 @@
 -- Usage (one subcommand per invocation, all input on stdin):
 --   echo '<json>' | ./DiffTest add-ball
 --   echo '<json>' | ./DiffTest is-game-over   -- prints "true" or "false"
+--   echo '{"batter":..,"bases":..}' | ./DiffTest double-bases   -- {bases, scored}
 --
 -- The Lean binary is invoked once per command by the Haskell test driver;
 -- it processes all test inputs in a single subprocess invocation (streaming).
@@ -91,6 +92,21 @@ def applyAddRun (hi : HalfInning) (j : Json) : Except String Json := do
   let gs ← parseGameState j
   .ok (serializeGameStateWith (preservedFields j) (addRun hi gs))
 
+def serializeBaseResult (r : BaseResult) : Json :=
+  Json.mkObj
+    [ ("bases",  serializeBasesState r.1)
+    , ("scored", Json.arr (r.2.map serializePlayer).toArray) ]
+
+-- Input is `{batter, bases}`; a missing or null batter is none.
+def applyBaseRule (rule : Option Player → BasesState → BaseResult) (j : Json) :
+    Except String Json := do
+  let batter ← match j.getObjVal? "batter" with
+    | .ok .null => pure none
+    | .ok v     => some <$> parsePlayer v
+    | .error _  => pure none
+  let bases ← parseBasesState (← j.getObjVal? "bases")
+  .ok (serializeBaseResult (rule batter bases))
+
 def applyIsGameOver (j : Json) : Except String String := do
   let gs ← parseGameState j
   .ok (if isGameOver gs then "true" else "false")
@@ -118,6 +134,13 @@ def main (args : List String) : IO UInt32 :=
   | ["run-hit-triple"]     => processLines (applyTransition runHitTriple)
   | ["run-hit-double"]     => processLines (applyTransition runHitDouble)
   | ["run-hit-single"]     => processLines (applyTransition runHitSingle)
+  | ["run-walk"]           => processLines (applyTransition runWalk)
+  | ["run-fielding-error"] => processLines (applyTransition runFieldingError)
+  | ["forced-bases"]       => processLines (applyBaseRule forcedBases)
+  | ["one-base-advance"]   => processLines (applyBaseRule oneBaseAdvance)
+  | ["single-bases"]       => processLines (applyBaseRule singleBases)
+  | ["double-bases"]       => processLines (applyBaseRule doubleBases)
+  | ["triple-bases"]       => processLines (applyBaseRule tripleBases)
   | ["is-game-over"]       => processLinesStr applyIsGameOver
   | ["pitch-ball-or-strike"] => processLinesStr applyPitchBallOrStrike
   | _ => do
@@ -125,5 +148,7 @@ def main (args : List String) : IO UInt32 :=
         "Usage: DiffTest <command>\n\
          Commands: add-ball add-strike add-out clear-balls clear-strikes\n\
                    add-run-top add-run-bottom run-home-run run-hit-triple\n\
-                   run-hit-double run-hit-single is-game-over pitch-ball-or-strike"
+                   run-hit-double run-hit-single run-walk run-fielding-error\n\
+                   forced-bases one-base-advance single-bases double-bases\n\
+                   triple-bases is-game-over pitch-ball-or-strike"
       return 1

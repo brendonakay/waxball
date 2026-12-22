@@ -5,13 +5,7 @@
 -- its Haskell counterpart — identical logic, but GameState -> GameState
 -- instead of Game ().
 --
--- Haskell reference (src/WaxBall/Game.hs):
---   addBall      :232   addStrike    :238   addOut       :227
---   clearBalls   :243   clearStrikes :246
---   addRun       :177   checkScore   :338
---   runHomeRun   :491   runHitTriple :473   runHitDouble :451   runHitSingle :468
---   isGameOver   :355   nextHalfInning :288
---   pitchBallOrStrike :63
+-- Haskell reference: functions of the same name in src/WaxBall/Game.hs.
 
 import BaseballVerify.Model
 
@@ -23,7 +17,7 @@ namespace BaseballVerify
 
 inductive Pitch | Ball | Strike deriving Repr, DecidableEq
 
--- Mirrors Haskell's pitchBallOrStrike (Game.hs:63).
+-- Mirrors Haskell's pitchBallOrStrike.
 -- Even n → Ball, odd n → Strike.
 def pitchBallOrStrike (n : Nat) : Pitch :=
   if n % 2 = 0 then .Ball else .Strike
@@ -32,23 +26,23 @@ def pitchBallOrStrike (n : Nat) : Pitch :=
 -- Count modifiers
 -- ---------------------------------------------------------------------------
 
--- Mirrors addBall (Game.hs:232).  Does NOT call checkBalls — keep pure.
+-- Mirrors addBall.  Does NOT call checkBalls — keep pure.
 def addBall (gs : GameState) : GameState :=
   { gs with balls := gs.balls + 1 }
 
--- Mirrors addStrike (Game.hs:238).  Does NOT call checkStrikes — keep pure.
+-- Mirrors addStrike.  Does NOT call checkStrikes — keep pure.
 def addStrike (gs : GameState) : GameState :=
   { gs with strikes := gs.strikes + 1 }
 
--- Mirrors addOut (Game.hs:227).  Does NOT call checkOuts — keep pure.
+-- Mirrors addOut.  Does NOT call checkOuts — keep pure.
 def addOut (gs : GameState) : GameState :=
   { gs with outs := gs.outs + 1 }
 
--- Mirrors clearBalls (Game.hs:243).
+-- Mirrors clearBalls.
 def clearBalls (gs : GameState) : GameState :=
   { gs with balls := 0 }
 
--- Mirrors clearStrikes (Game.hs:246).
+-- Mirrors clearStrikes.
 def clearStrikes (gs : GameState) : GameState :=
   { gs with strikes := 0 }
 
@@ -56,7 +50,7 @@ def clearStrikes (gs : GameState) : GameState :=
 -- Scoring
 -- ---------------------------------------------------------------------------
 
--- Mirrors addRun (Game.hs:177).
+-- Mirrors addRun.
 -- Top half → away team scores; Bottom half → home team scores.
 def addRun (hi : HalfInning) (gs : GameState) : GameState :=
   match hi with
@@ -74,7 +68,7 @@ def occupiedCount (b : BasesState) : Nat :=
 -- Hit action transitions (pure cores of runHit* from Game.hs)
 -- ---------------------------------------------------------------------------
 
--- Mirrors runHomeRun (Game.hs:491).
+-- Mirrors runHomeRun.
 -- Clears all bases, scores 1 run per runner + the batter.
 -- NOTE: We model the multi-addRun loop as a single addition of occupiedCount+1
 -- for the purpose of proving scoring correctness.
@@ -91,51 +85,58 @@ def runHomeRun (gs : GameState) : GameState :=
                               strikes   := 0
                               balls     := 0 }
 
--- Mirrors runHitTriple (Game.hs:473).
--- Batter goes to third; runner on first scores (goes to home transient slot);
--- runners on second and third are cleared (third was occupied by batter,
--- second had nowhere to advance past third — Haskell drops them).
--- After: first = none, second = none, third = batter, home = old first.
-def runHitTriple (gs : GameState) : GameState :=
-  let b       := gs.bases
-  let newBases : BasesState :=
-    { first  := none
-      second := none
-      third  := gs.currentBatter
-      home   := b.first }
-  { gs with bases   := newBases
-            strikes := 0
-            balls   := 0 }
+-- Bases after a play, and the runners who scored on it, lead runner first.
+abbrev BaseResult := BasesState × List Player
 
--- Mirrors runHitDouble (Game.hs:451).
--- Batter goes to second; runner on first goes to third;
--- runner on second scores (home slot); runner on third is cleared.
-def runHitDouble (gs : GameState) : GameState :=
-  let b       := gs.bases
-  let newBases : BasesState :=
-    { first  := none
-      second := gs.currentBatter
-      third  := b.first
-      home   := b.second }
-  { gs with bases   := newBases
-            strikes := 0
-            balls   := 0 }
+-- Mirrors scoring: the lead scorer stays in the home slot for the viewer.
+def scoring (b : BasesState) (runners : List (Option Player)) : BaseResult :=
+  let scored := runners.filterMap id
+  ({ b with home := scored.head? }, scored)
 
--- Mirrors runHitSingle / advanceRunners (Game.hs:183,468).
--- Every runner advances one base; batter goes to first.
-def runHitSingle (gs : GameState) : GameState :=
-  let b       := gs.bases
-  let newBases : BasesState :=
-    { first  := gs.currentBatter
-      second := b.first
-      third  := b.second
-      home   := b.third }
-  { gs with bases   := newBases
-            strikes := 0
-            balls   := 0 }
+-- Mirrors forcedBases (walk, hit by pitch): only forced runners move.
+def forcedBases (batter : Option Player) (b : BasesState) : BaseResult :=
+  match b.first, b.second with
+  | none, _ => scoring { b with first := batter } []
+  | some r1, none => scoring { b with first := batter, second := some r1 } []
+  | some r1, some r2 =>
+    scoring { first := batter, second := some r1, third := some r2, home := none } [b.third]
+
+-- Mirrors oneBaseAdvance (fielding error): every runner moves up one base.
+def oneBaseAdvance (batter : Option Player) (b : BasesState) : BaseResult :=
+  scoring { first := batter, second := b.first, third := b.second, home := none } [b.third]
+
+def singleBases (batter : Option Player) (b : BasesState) : BaseResult :=
+  scoring { first := batter, second := b.first, third := none, home := none } [b.third, b.second]
+
+def doubleBases (batter : Option Player) (b : BasesState) : BaseResult :=
+  scoring { first := none, second := batter, third := b.first, home := none } [b.third, b.second]
+
+def tripleBases (batter : Option Player) (b : BasesState) : BaseResult :=
+  scoring { first := none, second := none, third := batter, home := none }
+    [b.third, b.second, b.first]
+
+-- Mirrors reachBase, minus batterUp: apply the rule, score the runners for the
+-- batting team, clear the count.
+def reachBase (rule : Option Player → BasesState → BaseResult) (gs : GameState) : GameState :=
+  let result := rule gs.currentBatter gs.bases
+  let runs := result.2.length
+  let scored := match gs.halfInning with
+    | .Top    => { gs with awayScore := gs.awayScore + runs }
+    | .Bottom => { gs with homeScore := gs.homeScore + runs }
+  { scored with bases := result.1, strikes := 0, balls := 0 }
+
+def runHitSingle : GameState → GameState := reachBase singleBases
+
+def runHitDouble : GameState → GameState := reachBase doubleBases
+
+def runHitTriple : GameState → GameState := reachBase tripleBases
+
+def runWalk : GameState → GameState := reachBase forcedBases
+
+def runFieldingError : GameState → GameState := reachBase oneBaseAdvance
 
 -- ---------------------------------------------------------------------------
--- Half-inning transitions (pure core of nextHalfInning, Game.hs:288)
+-- Half-inning transitions (pure core of nextHalfInning)
 -- ---------------------------------------------------------------------------
 
 -- Top → Bottom: reset outs/balls/bases, change half-inning.
@@ -157,7 +158,7 @@ def nextHalfInningFromBottom (gs : GameState) : GameState :=
             currentBatter := none }
 
 -- ---------------------------------------------------------------------------
--- Game-over predicate (mirrors isGameOver, Game.hs:355)
+-- Game-over predicate
 -- ---------------------------------------------------------------------------
 
 -- A game ends only in the bottom half of inning ≥ 9. The home team always bats

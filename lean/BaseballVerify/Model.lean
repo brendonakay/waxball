@@ -28,7 +28,7 @@ inductive HalfInning
 deriving Repr, DecidableEq
 
 -- Mirrors Haskell's BasesState record.
--- `home` is the transient slot: a player in it will score on the next checkScore call.
+-- `home` holds the lead runner who scored on the last play, for the viewer.
 structure BasesState where
   first  : Option Player
   second : Option Player

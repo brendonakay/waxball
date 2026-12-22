@@ -4,6 +4,7 @@
 --
 -- These proofs verify that runHitTriple, runHitDouble, runHitSingle, and
 -- runHomeRun place runners on exactly the correct bases and clear the rest.
+-- Which runners score is covered in RunnerConservation.
 --
 -- Tactics used: simp, cases, constructor.
 
@@ -45,22 +46,17 @@ theorem homeRun_clears_strikes (gs : GameState) :
 theorem triple_batter_on_third (gs : GameState) (p : Player)
     (h : gs.currentBatter = some p) :
     (runHitTriple gs).bases.third = some p := by
-  simp [runHitTriple, h]
+  simp [runHitTriple, reachBase, tripleBases, scoring, h]
 
 -- After a triple, first base is always empty.
 theorem triple_first_empty (gs : GameState) :
     (runHitTriple gs).bases.first = none := by
-  simp [runHitTriple]
+  simp [runHitTriple, reachBase, tripleBases, scoring]
 
 -- After a triple, second base is always empty.
 theorem triple_second_empty (gs : GameState) :
     (runHitTriple gs).bases.second = none := by
-  simp [runHitTriple]
-
--- After a triple, the runner who was on first is in the home slot (will score).
-theorem triple_first_runner_scores (gs : GameState) :
-    (runHitTriple gs).bases.home = gs.bases.first := by
-  simp [runHitTriple]
+  simp [runHitTriple, reachBase, tripleBases, scoring]
 
 -- ---------------------------------------------------------------------------
 -- Double base placement
@@ -70,22 +66,17 @@ theorem triple_first_runner_scores (gs : GameState) :
 theorem double_batter_on_second (gs : GameState) (p : Player)
     (h : gs.currentBatter = some p) :
     (runHitDouble gs).bases.second = some p := by
-  simp [runHitDouble, h]
+  simp [runHitDouble, reachBase, doubleBases, scoring, h]
 
 -- After a double, first base is always empty.
 theorem double_first_empty (gs : GameState) :
     (runHitDouble gs).bases.first = none := by
-  simp [runHitDouble]
+  simp [runHitDouble, reachBase, doubleBases, scoring]
 
 -- After a double, the runner who was on first advances to third.
 theorem double_first_runner_to_third (gs : GameState) :
     (runHitDouble gs).bases.third = gs.bases.first := by
-  simp [runHitDouble]
-
--- After a double, the runner who was on second is in the home slot (will score).
-theorem double_second_runner_scores (gs : GameState) :
-    (runHitDouble gs).bases.home = gs.bases.second := by
-  simp [runHitDouble]
+  simp [runHitDouble, reachBase, doubleBases, scoring]
 
 -- ---------------------------------------------------------------------------
 -- Single base placement
@@ -95,20 +86,16 @@ theorem double_second_runner_scores (gs : GameState) :
 theorem single_batter_on_first (gs : GameState) (p : Player)
     (h : gs.currentBatter = some p) :
     (runHitSingle gs).bases.first = some p := by
-  simp [runHitSingle, h]
+  simp [runHitSingle, reachBase, singleBases, scoring, h]
 
--- After a single, all runners advance exactly one base.
+-- After a single, the runner who was on first advances to second.
 theorem single_advances_first_to_second (gs : GameState) :
     (runHitSingle gs).bases.second = gs.bases.first := by
-  simp [runHitSingle]
+  simp [runHitSingle, reachBase, singleBases, scoring]
 
-theorem single_advances_second_to_third (gs : GameState) :
-    (runHitSingle gs).bases.third = gs.bases.second := by
-  simp [runHitSingle]
-
--- The runner on third goes to the home slot (will score).
-theorem single_third_runner_scores (gs : GameState) :
-    (runHitSingle gs).bases.home = gs.bases.third := by
-  simp [runHitSingle]
+-- After a single, third base is empty: runners from second and third score.
+theorem single_third_empty (gs : GameState) :
+    (runHitSingle gs).bases.third = none := by
+  simp [runHitSingle, reachBase, singleBases, scoring]
 
 end BaseballVerify

@@ -18,6 +18,7 @@ module DiffTest (runDiffTests) where
 import Control.Monad (unless)
 import Control.Monad.State (runStateT)
 import qualified Data.Aeson as Aeson
+import qualified Data.Aeson.Key as Key
 import qualified Data.ByteString.Lazy.Char8 as BLC
 import System.Process (readProcess)
 import Test.Hspec
@@ -134,6 +135,77 @@ runDiffTest binPath cmd action states = do
         ++ maybe "<parse failure>" (show . snap) ml
 
 -- ---------------------------------------------------------------------------
+-- Base rules: compare (bases, scorers) for a batter and a base state
+-- ---------------------------------------------------------------------------
+
+data RuleResult = RuleResult BasesState [Player]
+  deriving (Eq, Show)
+
+instance Aeson.FromJSON RuleResult where
+  parseJSON = Aeson.withObject "RuleResult" $ \o ->
+    RuleResult <$> o Aeson..: Key.fromString "bases" <*> o Aeson..: Key.fromString "scored"
+
+type BaseInput = (Maybe Player, BasesState)
+
+encodeBaseInput :: BaseInput -> String
+encodeBaseInput (batter, b) =
+  BLC.unpack (Aeson.encode (Aeson.object [Key.fromString "batter" Aeson..= batter, Key.fromString "bases" Aeson..= b]))
+
+runBaseRuleTest :: FilePath -> String -> (Maybe Player -> BasesState -> BaseResult) -> [BaseInput] -> IO ()
+runBaseRuleTest binPath cmd rule inputs = do
+  rawOut <- readProcess binPath [cmd] (unlines (map encodeBaseInput inputs))
+  let leanResults = map (Aeson.decode . BLC.pack) (filter (not . null) (lines rawOut))
+      hsResults = [Just (uncurry RuleResult (uncurry rule i)) | i <- inputs]
+      divergences = [(i, hs, l) | (i, hs, l) <- zip3 inputs hsResults leanResults, hs /= l]
+  unless (length leanResults == length inputs) $
+    expectationFailure ("Lean returned " ++ show (length leanResults) ++ " results for " ++ show (length inputs) ++ " inputs")
+  case divergences of
+    [] -> return ()
+    ((i, hs, l) : _) ->
+      expectationFailure $
+        "Divergence for command '"
+          ++ cmd
+          ++ "':\n  Input:   "
+          ++ show i
+          ++ "\n  Haskell: "
+          ++ show hs
+          ++ "\n  Lean:    "
+          ++ show l
+
+-- Players the Lean model round-trips exactly: rates in thousandths, no OBP or ERA.
+genLeanPlayer :: Gen Player
+genLeanPlayer = do
+  n <- choose (1, 99)
+  ba <- choose (150, 400 :: Int)
+  slg <- choose (300, 700 :: Int)
+  return (Player ("P" ++ show n) n (thousandths ba) 0 (thousandths slg) Nothing)
+  where
+    thousandths x = fromIntegral x / 1000
+
+genBaseInput :: Gen BaseInput
+genBaseInput = do
+  batter <- frequency [(9, Just <$> genLeanPlayer), (1, pure Nothing)]
+  b <- BasesState <$> slot <*> slot <*> slot <*> slot
+  return (batter, b)
+  where
+    slot = oneof [pure Nothing, Just <$> genLeanPlayer]
+
+-- All 8 occupancy patterns once, then random states.
+genBaseInputs :: IO [BaseInput]
+genBaseInputs = generate $ do
+  batter <- genLeanPlayer
+  runner <- genLeanPlayer
+  let occupied on = if on then Just runner else Nothing
+      patterns =
+        [ (Just batter, BasesState (occupied f) (occupied s) (occupied t) Nothing)
+        | f <- [False, True],
+          s <- [False, True],
+          t <- [False, True]
+        ]
+  randoms <- vectorOf drtCount genBaseInput
+  return (patterns ++ randoms)
+
+-- ---------------------------------------------------------------------------
 -- Random state generation (no Arbitrary instances — avoids conflicts)
 -- ---------------------------------------------------------------------------
 
@@ -186,6 +258,23 @@ runDiffTests binPath = do
     checkCmd "addOut" "add-out" addOut
     checkCmd "clearBalls" "clear-balls" clearBalls
     checkCmd "clearStrikes" "clear-strikes" clearStrikes
+
+    baseInputs <- runIO genBaseInputs
+
+    let checkRule descr cmd rule =
+          it
+            ( descr
+                ++ ": Lean and Haskell agree on "
+                ++ show (length baseInputs)
+                ++ " base states"
+            )
+            $ runBaseRuleTest binPath cmd rule baseInputs
+
+    checkRule "forcedBases" "forced-bases" forcedBases
+    checkRule "oneBaseAdvance" "one-base-advance" oneBaseAdvance
+    checkRule "singleBases" "single-bases" singleBases
+    checkRule "doubleBases" "double-bases" doubleBases
+    checkRule "tripleBases" "triple-bases" tripleBases
 
     it
       ( "isGameOver: Lean and Haskell agree on "

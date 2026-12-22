@@ -5,4 +5,5 @@ import BaseballVerify.Verify
 import BaseballVerify.Proofs.CountInvariants
 import BaseballVerify.Proofs.BaseConstraints
 import BaseballVerify.Proofs.ScoringCorrectness
+import BaseballVerify.Proofs.RunnerConservation
 import BaseballVerify.Proofs.GameTermination
