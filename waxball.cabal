@@ -58,6 +58,7 @@ library
     import:           warnings
     hs-source-dirs:   src
     exposed-modules:  WaxBall.Card
+                    , WaxBall.Generator.Card
                     , WaxBall.Dice
                     , WaxBall.Game
                     , WaxBall.State

@@ -108,7 +108,7 @@ protectedServer ::
         :<|> "next-game" :> Post '[HTML] Html
     )
 protectedServer dbConn seasonRef (Authenticated user) =
-  userPageHandler user seasonRef
+  userPageHandler dbConn user seasonRef
     :<|> personalCollectionPageHandler dbConn user
     :<|> seasonPageHandler user seasonRef
     :<|> gamesPageHandler user

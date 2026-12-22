@@ -14,21 +14,46 @@ where
 import Numeric (showFFloat)
 import Text.Blaze.Html5 as H
 import qualified Text.Blaze.Html5.Attributes as A
+import View.Attr (dataAttr)
 import WaxBall.Card as C
 import WaxBall.Game as G
 
--- A hover-flip card: printed artwork on the front, stats on the back.
+-- A captioned flip card: printed artwork on the front, stats on the back.
+-- Hover flips it on desktop; the card-flip behavior flips it on tap.
 cardFlip :: Card -> Maybe PitchingStats -> Html
 cardFlip card pitching =
-  H.div ! A.class_ (stringValue "pc-card-flip") $
-    H.div ! A.class_ (stringValue "pc-card-flipper") $ do
+  H.div ! A.class_ (stringValue "pc-card-tile") $ do
+    cardCaption card
+    cardFlipper card pitching
+
+cardCaption :: Card -> Html
+cardCaption card =
+  H.div ! A.class_ (stringValue "pc-card-caption") $ do
+    H.span ! A.class_ (stringValue "pc-caption-name") $
+      H.toHtml $
+        G.name (player card)
+    H.span ! A.class_ (stringValue "pc-caption-type") $
+      H.toHtml $
+        cardTypeLabel (cardType card)
+
+cardFlipper :: Card -> Maybe PitchingStats -> Html
+cardFlipper card pitching =
+  H.div
+    ! A.class_ (stringValue "pc-card-flip")
+    ! dataAttr "behavior" "card-flip"
+    ! A.tabindex (stringValue "0")
+    ! A.role (stringValue "button")
+    ! customAttribute (stringTag "aria-pressed") (stringValue "false")
+    ! customAttribute (stringTag "aria-label") (stringValue ("Flip card: " ++ G.name (player card)))
+    $ H.div ! A.class_ (stringValue "pc-card-flipper")
+    $ do
       -- Front face: the printed card artwork (face-up by default).
       H.div ! A.class_ (stringValue "pc-card-face pc-card-front") $
         H.img
           ! A.class_ (stringValue "pc-card-front-art")
           ! A.src (stringValue "/static/img/card-front.jpg")
           ! A.alt (stringValue "Baseball card")
-      -- Back face: stats (revealed on hover).
+      -- Back face: stats (revealed on flip).
       H.div ! A.class_ (stringValue "pc-card-face pc-card-back") $
         cardBack card pitching
 

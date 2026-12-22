@@ -152,9 +152,22 @@ a { color: var(--navy); text-decoration: none; }
 /* 1960s Baseball Card styles */
 .pc-cards-grid { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; padding: 20px 0; }
 .pc-card-flip { width: 200px; aspect-ratio: 5/7; perspective: 1000px; box-shadow: 3px 3px 0 var(--green), 6px 6px 0 var(--navy); transition: transform 0.15s ease; cursor: pointer; }
-.pc-card-flip:hover { transform: translateY(-5px) rotate(-0.5deg); }
 .pc-card-flipper { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform 0.55s cubic-bezier(0.4, 0, 0.2, 1); }
-.pc-card-flip:hover .pc-card-flipper { transform: rotateY(180deg); }
+/* Desktop flips on hover or keyboard focus; touch flips on tap (ts/behaviors/cardFlip.ts). */
+@media (hover: hover) {
+  .pc-card-flip:hover { transform: translateY(-5px) rotate(-0.5deg); }
+  .pc-card-flip:hover .pc-card-flipper,
+  .pc-card-flip:focus-visible .pc-card-flipper { transform: rotateY(180deg); }
+}
+@media (hover: none) {
+  .pc-card-flip.is-flipped .pc-card-flipper { transform: rotateY(180deg); }
+}
+.pc-card-flip:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.pc-card-tile { width: 200px; display: flex; flex-direction: column; gap: 8px; }
+.pc-card-tile .pc-card-flip { width: 100%; }
+.pc-card-caption { display: flex; justify-content: space-between; align-items: center; gap: 6px; border-bottom: 2px solid var(--gold); padding-bottom: 4px; }
+.pc-caption-name { font-family: var(--font-block); font-size: 0.75rem; letter-spacing: 1px; text-transform: uppercase; color: var(--navy); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-caption-type { flex-shrink: 0; background: var(--navy); color: var(--cream); font-family: var(--font-block); font-size: 0.5rem; letter-spacing: 1px; text-transform: uppercase; padding: 2px 5px; }
 .pc-card-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; border: 3px solid var(--navy); background: var(--cream); overflow: hidden; display: flex; flex-direction: column; }
 .pc-card-back { transform: rotateY(180deg); }
 .pc-card-header { background: var(--navy); padding: 8px 10px; display: flex; justify-content: space-between; align-items: flex-start; flex-shrink: 0; }
@@ -254,7 +267,7 @@ a { color: var(--navy); text-decoration: none; }
   .nextgame-pool { width: 100%; }
   .nextgame-lineup { position: static; min-width: 0; width: 100%; }
   .ng-card-grid, .pc-cards-grid { gap: 16px; }
-  .ng-card .pc-card-flip, .pc-cards-grid .pc-card-flip { width: 150px; }
+  .ng-card .pc-card-flip, .pc-cards-grid .pc-card-tile { width: 150px; }
 
   .game-main, .game-side { min-width: 0; flex-basis: 100%; }
   .scoreboard { padding: 12px 14px; }

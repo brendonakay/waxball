@@ -7,8 +7,8 @@ import User.AuthenticatedUser (AuthenticatedUser (..))
 import View.Layout (mainLayout)
 import WaxBall.Season (SeasonState)
 
-userPageToHtml :: AuthenticatedUser -> SeasonState -> Html
-userPageToHtml user _seasonState =
+userPageToHtml :: AuthenticatedUser -> Int -> SeasonState -> Html
+userPageToHtml user cardCount _seasonState =
   mainLayout user "Dashboard" $
     H.div $ do
       H.h1 ! A.class_ (stringValue "page-title") $ H.toHtml "Dashboard"
@@ -28,7 +28,7 @@ userPageToHtml user _seasonState =
             H.span $ H.toHtml (show (auId user))
           H.div ! A.class_ (stringValue "info-item") $ do
             H.strong $ H.toHtml "Collection"
-            H.span $ H.toHtml (show (length (personalCollection user)) ++ " cards")
+            H.span $ H.toHtml (show cardCount ++ " cards")
             H.toHtml (" " :: String)
             H.a
               ! A.href (stringValue "/personal-collection")

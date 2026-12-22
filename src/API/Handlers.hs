@@ -4,6 +4,7 @@
 module API.Handlers where
 
 import Control.Monad.IO.Class (liftIO)
+import Control.Monad.State (evalState)
 import qualified Data.ByteString.Lazy.Char8 as L8
 import Data.IORef (modifyIORef', newIORef, writeIORef)
 import Data.List (find, nub)
@@ -12,9 +13,10 @@ import qualified Data.Text as T
 import Database.SQLite.Simple (Connection)
 import Servant
 import Servant.Auth.Server as SAS
+import System.Random (newStdGen)
 import Text.Blaze.Html5 as H
 import Text.Read (readMaybe)
-import User.Auth (CardView (..), LoginCredentials (..), RegisterData (..), authenticateUser, createUser, fetchUserCardViews, loadPlayersByIds, loadSeasonTeams, validateRegistration)
+import User.Auth (CardView (..), LoginCredentials (..), RegisterData (..), authenticateUser, createUser, fetchOpponentPool, fetchUserCardViews, loadPlayersByIds, loadSeasonTeams, validateRegistration)
 import User.AuthenticatedUser (AuthenticatedUser (..))
 import View.Auth (loginErrorHtml, loginFailedHtml, loginPageHtml, loginSuccessRedirectHtml, logoutHtml, registrationErrorHtml, registrationFailedHtml, registrationSuccessHtml)
 import View.Game (gameViewerHtml)
@@ -23,8 +25,9 @@ import View.NextGame (nextGamePageToHtml)
 import View.PersonalCollection (personalCollectionPageToHtml)
 import View.Season (gameFrameSeasonFragment, seasonPageToHtml)
 import View.User (userPageToHtml)
-import WaxBall.Game (GameState (..))
-import WaxBall.Season (GameResult (..), SeasonRef, SeasonState (..), getCurrentSeasonState, newSeasonState, runRecordGameResult, runStartNextGame, setHomeLineup)
+import WaxBall.Game (GameState (..), Player)
+import WaxBall.Generator.Card (draftLineup)
+import WaxBall.Season (GameResult (..), SeasonRef, SeasonState (..), getCurrentSeasonState, newSeasonState, runRecordGameResult, runStartNextGame, setAwayLineup, setHomeLineup)
 import WaxBall.State (playGameToCompletion)
 
 loginPageHandler :: Handler Html
@@ -77,10 +80,11 @@ logoutHandler :: Handler Html
 logoutHandler = return logoutHtml
 
 -- User page handler - user dashboard with game shell
-userPageHandler :: AuthenticatedUser -> SeasonRef -> Handler Html
-userPageHandler user seasonRef = do
+userPageHandler :: Connection -> AuthenticatedUser -> SeasonRef -> Handler Html
+userPageHandler dbConn user seasonRef = do
   seasonState <- liftIO $ getCurrentSeasonState seasonRef
-  return $ userPageToHtml user seasonState
+  cardViews <- liftIO $ fetchUserCardViews dbConn (auId user)
+  return $ userPageToHtml user (length cardViews) seasonState
 
 -- Personal collection page handler - displays user's card collection
 personalCollectionPageHandler :: Connection -> AuthenticatedUser -> Handler Html
@@ -131,7 +135,10 @@ startSeasonGameHandler dbConn user seasonRef formData = do
       pitcherId = lookup "pitcher" formData >>= readMaybe
   case validateLineup [cvPlayerId cv | cv <- cardViews] batterIds pitcherId of
     Left msg -> throwError err400 {errBody = L8.pack msg}
-    Right (bIds, pId) -> applyLineup dbConn seasonRef bIds pId
+    Right (bIds, pId) -> do
+      (batters, pitcher) <- loadLineup dbConn bIds pId
+      liftIO $ modifyIORef' seasonRef (setHomeLineup batters pitcher)
+  draftOpponent dbConn user seasonRef
   maybeInitialState <- liftIO $ runStartNextGame seasonRef
   case maybeInitialState of
     Just initialState -> liftIO $ do
@@ -154,13 +161,24 @@ validateLineup owned batterIds (Just pitcherId)
 hasDuplicates :: [Int] -> Bool
 hasDuplicates xs = length (nub xs) /= length xs
 
-applyLineup :: Connection -> SeasonRef -> [Int] -> Int -> Handler ()
-applyLineup dbConn seasonRef batterIds pitcherId = do
+loadLineup :: Connection -> [Int] -> Int -> Handler ([Player], Player)
+loadLineup dbConn batterIds pitcherId = do
   batters <- liftIO $ loadPlayersByIds dbConn batterIds
   pitchers <- liftIO $ loadPlayersByIds dbConn [pitcherId]
   case (length batters == length batterIds, listToMaybe pitchers) of
-    (True, Just pitcher) -> liftIO $ modifyIORef' seasonRef (setHomeLineup batters pitcher)
+    (True, Just pitcher) -> return (batters, pitcher)
     _ -> throwError err400 {errBody = L8.pack "Some selected players could not be found."}
+
+-- The away side drafts from the global pool, never from the user's collection.
+draftOpponent :: Connection -> AuthenticatedUser -> SeasonRef -> Handler ()
+draftOpponent dbConn user seasonRef = do
+  (batterIds, pitcherIds) <- liftIO $ fetchOpponentPool dbConn (auId user)
+  gen <- liftIO newStdGen
+  case evalState (draftLineup batterIds pitcherIds) gen of
+    Nothing -> throwError err500 {errBody = L8.pack "Not enough cards in the pool to draft an opponent."}
+    Just (bIds, pId) -> do
+      (batters, pitcher) <- loadLineup dbConn bIds pId
+      liftIO $ modifyIORef' seasonRef (setAwayLineup batters pitcher)
 
 -- Parse a comma-separated list of player ids (e.g. "5,3,7"), dropping any blanks
 -- or non-numeric pieces.

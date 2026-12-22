@@ -14,7 +14,7 @@ import qualified Data.Text.Encoding as TE
 import Database.SQLite.Simple
 import GHC.Generics
 import User.AuthenticatedUser (AuthenticatedUser (..))
-import User.Seed (assignStarterPack)
+import User.Seed (assignRandomCollection)
 import WaxBall.Card (Card (..), Class (..), PitchingStats (..), Special (..), Type (..))
 import WaxBall.Game (Player)
 import qualified WaxBall.Game as Game
@@ -190,7 +190,7 @@ hashPassword password =
 verifyPassword :: Text -> Text -> Bool
 verifyPassword password hashedPassword = hashPassword password == hashedPassword
 
--- Create a new user in the database and assign a starter card pack
+-- Create a new user in the database and assign a random card collection
 createUser :: Connection -> RegisterData -> IO (Either String Int)
 createUser conn regData = do
   let hashedPwd = hashPassword (regPassword regData)
@@ -201,7 +201,7 @@ createUser conn regData = do
       (regUsername regData, regEmail regData, hashedPwd)
   lastId <- lastInsertRowId conn
   let userId = fromIntegral lastId
-  assignStarterPack conn userId
+  assignRandomCollection conn userId
   return $ Right userId
 
 -- Find user by username
@@ -228,6 +228,22 @@ fetchUserCardViews conn userId = do
       \WHERE c.user_id = ?"
       (Only userId)
   return $ map dbCardViewToCardView rows
+
+-- Player ids on cards outside the user's collection, excluding any player the
+-- user owns, split into (batters, pitchers). The opponent drafts from these.
+fetchOpponentPool :: Connection -> Int -> IO ([Int], [Int])
+fetchOpponentPool conn userId = do
+  rows <-
+    query
+      conn
+      "SELECT DISTINCT p.id, p.era IS NOT NULL \
+      \FROM cards c \
+      \JOIN players p ON c.player_id = p.id \
+      \WHERE (c.user_id IS NULL OR c.user_id <> ?) \
+      \AND p.id NOT IN (SELECT player_id FROM cards WHERE user_id = ?)"
+      (userId, userId) ::
+      IO [(Int, Bool)]
+  return ([pid | (pid, False) <- rows], [pid | (pid, True) <- rows])
 
 -- Load players by id, preserving the given order. Used to rebuild a chosen
 -- batting lineup (and starting pitcher) from the ids posted by the next-game

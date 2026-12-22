@@ -14,6 +14,7 @@ module WaxBall.Season
     Season,
     newSeasonState,
     setHomeLineup,
+    setAwayLineup,
     startNextGame,
     recordGameResult,
     getCurrentSeasonState,
@@ -97,6 +98,9 @@ newSeasonState homeTeam' awayTeam' homePitcher' awayPitcher' =
 -- SeasonState fields from the same-named GameState fields by the value's type.
 setHomeLineup :: HomeTeam -> Player -> SeasonState -> SeasonState
 setHomeLineup lineup pitcher s = s {homeTeam = lineup, homePitcher = pitcher}
+
+setAwayLineup :: AwayTeam -> Player -> SeasonState -> SeasonState
+setAwayLineup lineup pitcher s = s {awayTeam = lineup, awayPitcher = pitcher}
 
 -- Start the next game in the season (StateT version)
 startNextGame :: Season (Maybe GameState)

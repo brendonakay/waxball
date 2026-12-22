@@ -9,6 +9,7 @@ import Database.SQLite.Simple (open)
 import Network.Wai.Handler.Warp (run)
 import Servant (Context (..))
 import Servant.Auth.Server as SAS
+import User.Seed (regenerateCards)
 import WaxBall.Game (defaultPitcher)
 import WaxBall.Season (newSeasonState)
 
@@ -20,6 +21,8 @@ main = do
   putStrLn "Database connected!"
   -- Schema and the player roster are provisioned by the SQL migrations
   -- (run `cabal run util -- db-init app.db`), not seeded here.
+  regenerateCards dbConn
+  putStrLn "Card pool and collections regenerated!"
 
   -- Initialize empty season state
   let emptySeasonState = newSeasonState [] [] defaultPitcher defaultPitcher -- Start with empty teams

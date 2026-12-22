@@ -9,6 +9,7 @@ import { qsa, onReady } from "./lib/dom";
 import { redirect } from "./behaviors/redirect";
 import { scrollActive } from "./behaviors/scrollActive";
 import { lineupBuilder } from "./behaviors/lineupBuilder";
+import { cardFlip } from "./behaviors/cardFlip";
 import { registerToastListener } from "./behaviors/toast";
 
 type Behavior = (el: HTMLElement) => void;
@@ -17,6 +18,7 @@ const behaviors: Record<string, Behavior> = {
   redirect,
   "scroll-active": scrollActive,
   "lineup-builder": lineupBuilder,
+  "card-flip": cardFlip,
 };
 
 const PROCESSED = "data-behavior-init";
