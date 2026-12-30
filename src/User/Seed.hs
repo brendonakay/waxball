@@ -2,6 +2,7 @@
 
 module User.Seed
   ( regenerateCards,
+    rerollPool,
     assignRandomCollection,
   )
 where
@@ -18,16 +19,29 @@ import WaxBall.Generator.Card
 -- Player id, name and team.
 type RosterPlayer = (Int, Text, Text)
 
--- Replace every card with a fresh unowned pool and a random collection per user.
+-- Replace every player and card with a freshly generated pool and a random
+-- collection per user. Saved teams are cleared since their cards are gone.
 regenerateCards :: Connection -> IO ()
 regenerateCards conn =
   withTransaction conn $ do
+    execute_ conn "DELETE FROM teams"
     execute_ conn "DELETE FROM cards"
+    execute_ conn "DELETE FROM players"
     drawAndInsert conn Nothing []
     userIds <- query_ conn "SELECT id FROM users ORDER BY id" :: IO [Only Int]
     mapM_ (assignRandomCollection conn . fromOnly) userIds
 
--- Excludes pool players so an opponent can always be drafted.
+-- Replace the unowned pool with freshly generated cards; collections are kept.
+-- Skips players someone already owns so every pool card can still be claimed.
+rerollPool :: Connection -> IO ()
+rerollPool conn =
+  withTransaction conn $ do
+    execute_ conn "DELETE FROM cards WHERE user_id IS NULL"
+    execute_ conn "DELETE FROM players WHERE id NOT IN (SELECT player_id FROM cards) AND id NOT IN (SELECT player_id FROM teams)"
+    ownedIds <- query_ conn "SELECT DISTINCT player_id FROM cards" :: IO [Only Int]
+    drawAndInsert conn Nothing (map fromOnly ownedIds)
+
+-- Excludes pool players so every pool card can still be claimed.
 assignRandomCollection :: Connection -> Int -> IO ()
 assignRandomCollection conn userId = do
   poolIds <- query_ conn "SELECT DISTINCT player_id FROM cards WHERE user_id IS NULL" :: IO [Only Int]
@@ -76,12 +90,14 @@ insertPlayer conn np = do
     team = T.pack (npTeam np)
     ps = npPitching np
 
+-- Numbered after the highest card already in its set.
 insertCard :: Connection -> Maybe Int -> Maybe Int -> Type -> RosterPlayer -> IO ()
-insertCard conn owner setId (Type cls special) (playerId, playerName, team) =
+insertCard conn owner setId (Type cls special) (playerId, _, team) =
   execute
     conn
-    "INSERT INTO cards (number, player_id, set_id, user_id, team, card_class, special) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    ("1960-" <> playerName, playerId, setId, owner, team, classText cls, specialText <$> special)
+    "INSERT INTO cards (number, player_id, set_id, user_id, team, card_class, special) \
+    \VALUES ((SELECT COALESCE(MAX(CAST(number AS INTEGER)), 0) + 1 FROM cards WHERE set_id IS ?), ?, ?, ?, ?, ?, ?)"
+    (setId, playerId, setId, owner, team, classText cls, specialText <$> special)
 
 -- Inverse of parseClass in User.Auth.
 classText :: Class -> Text

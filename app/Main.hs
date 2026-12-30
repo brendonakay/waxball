@@ -4,14 +4,14 @@ module Main where
 
 import qualified API.Routes as App
 import Crypto.JOSE.JWK (KeyMaterialGenParam (RSAGenParam), genJWK)
-import Data.IORef (newIORef)
 import Database.SQLite.Simple (open)
 import Network.Wai.Handler.Warp (run)
 import Servant (Context (..))
 import Servant.Auth.Server as SAS
-import User.Seed (regenerateCards)
-import WaxBall.Game (defaultPitcher)
-import WaxBall.Season (newSeasonState)
+import System.Environment (lookupEnv)
+import System.Exit (die)
+import User.DevReset (resetDevData)
+import User.Seed (rerollPool)
 
 main :: IO ()
 main = do
@@ -21,13 +21,18 @@ main = do
   putStrLn "Database connected!"
   -- Schema and the player roster are provisioned by the SQL migrations
   -- (run `cabal run util -- db-init app.db`), not seeded here.
-  regenerateCards dbConn
-  putStrLn "Card pool and collections regenerated!"
-
-  -- Initialize empty season state
-  let emptySeasonState = newSeasonState [] [] defaultPitcher defaultPitcher -- Start with empty teams
-  seasonRef <- newIORef emptySeasonState
-  putStrLn "Season initialized and ready to start!"
+  -- Unset means development; an unknown value stops here rather than wiping data.
+  env <- lookupEnv "WAXBALL_ENV"
+  let devReset = do
+        resetDevData dbConn
+        putStrLn "Dev reset: cards rerolled, teams cleared, bot teams drafted, seasons kept!"
+  case env of
+    Just "production" -> do
+      rerollPool dbConn
+      putStrLn "Production: pool rerolled, keeping collections, teams and accounts."
+    Just "development" -> devReset
+    Nothing -> devReset
+    Just other -> die ("Unknown WAXBALL_ENV " ++ show other ++ ": use production or development.")
 
   -- Generate JWT key for authentication
   jwk <- genJWK (RSAGenParam 256)
@@ -43,8 +48,8 @@ main = do
       ctx = cookieCfg :. jwtCfg :. EmptyContext
   putStrLn "Authentication context configured!"
 
-  -- Start web server with database connection and season state
+  -- Start web server with database connection
   let port = 8080
   putStrLn $ "Starting server on port " ++ show port
   putStrLn "Visit http://localhost:8080 to login"
-  run port (App.app ctx dbConn seasonRef)
+  run port (App.app ctx dbConn)

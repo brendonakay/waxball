@@ -31,13 +31,17 @@ navBar user =
           ! A.class_ (stringValue "nav-link")
           $ H.toHtml "Collection"
         H.a
+          ! A.href (stringValue "/team")
+          ! A.class_ (stringValue "nav-link")
+          $ H.toHtml "Team"
+        H.a
           ! A.href (stringValue "/season")
           ! A.class_ (stringValue "nav-link")
           $ H.toHtml "Season"
         H.a
-          ! A.href (stringValue "/games")
+          ! A.href (stringValue "/store")
           ! A.class_ (stringValue "nav-link")
-          $ H.toHtml "Games"
+          $ H.toHtml "Store"
       H.div ! A.class_ (stringValue "nav-user") $ do
         H.span ! A.class_ (stringValue "nav-username") $
           H.toHtml (User.AuthenticatedUser.name user)

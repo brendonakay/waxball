@@ -12,15 +12,20 @@ module Main where
 
 import Control.Monad (when)
 import Control.Monad.State (runStateT)
+import Data.List (nub)
 import DiffTest (runDiffTests)
 import System.Directory (doesFileExist)
 import Test.Hspec
 import Test.QuickCheck
 import WaxBall.Game
+import WaxBall.League (Matchup (..), schedule, seasonRounds)
 
 -- | Run a Game action from the given state, returning only the resulting state.
 execGame :: GameState -> Game a -> IO GameState
 execGame gs action = snd <$> runStateT action gs
+
+noRepeats :: [Int] -> Bool
+noRepeats xs = length (nub xs) == length xs
 
 -- Arbitrary instances ---------------------------------------------------------
 
@@ -313,6 +318,67 @@ main = hspec $ do
     it "the lead scorer is shown in the home slot" $ do
       gs' <- execGame (atBat loaded) (executeStrikeAction HitDouble)
       home (bases gs') `shouldBe` Just r3
+
+    it "a walk off the contact roll forces in a run with the bases loaded" $ do
+      gs' <- execGame (atBat loaded) (executeStrikeAction Walk)
+      (awayScore gs', onBases gs') `shouldBe` (1, (Just batter, Just r1, Just r2))
+
+  describe "contact roll" $ do
+    let die = choose (1, 6)
+        unit = choose (0.0, 1.0)
+        pitcher = Player "Ace" 1 0.1 0.12 0.15 (Just 3.0)
+
+    it "higher OBP never turns an on-base result into an out" $
+      property $ \batter -> forAll die $ \d1 -> forAll die $ \d2 -> forAll unit $ \roll -> forAll (choose (0.0, 0.2)) $ \extra ->
+        let better = batter {onBasePercentage = onBasePercentage batter + extra}
+         in plateOutcome batter pitcher d1 d2 roll /= ContactOut ==>
+              plateOutcome better pitcher d1 d2 roll /= ContactOut
+
+    it "OBP never changes whether a roll is a hit" $
+      property $ \batter -> forAll die $ \d1 -> forAll die $ \d2 -> forAll unit $ \roll -> forAll (choose (0.0, 0.5)) $ \obp ->
+        let hit b = plateOutcome b pitcher d1 d2 roll == ContactHit
+         in hit batter === hit (batter {onBasePercentage = obp})
+
+    it "a .260 / .360 batter walks on rolls between the two thresholds" $
+      let batter = Player "Eye" 2 0.260 0.360 0.400 Nothing
+          neutral = pitcher {era = Nothing}
+       in [plateOutcome batter neutral 6 6 r | r <- [0.25, 0.30, 0.37]]
+            `shouldBe` [ContactHit, ContactWalk, ContactOut]
+
+  describe "hit type" $ do
+    it "higher SLG never lowers the extra-base share" $
+      property $ \batter -> forAll (choose (0.0, 0.3)) $ \extra ->
+        extraBaseShare batter <= extraBaseShare (batter {sluggingPercentage = sluggingPercentage batter + extra})
+
+    it "the extra-base share stays between 5% and 80%" $
+      property $
+        \batter -> let x = extraBaseShare batter in x >= 0.05 && x <= 0.80
+
+    it "rolls past the single cut are extra-base hits" $
+      property $ \batter -> forAll (choose (2, 12)) $ \diceSum -> forAll (choose (0.0, 1.0)) $ \roll ->
+        (hitTypeFor batter diceSum roll == HitSingle) === (roll <= 1 - extraBaseShare batter)
+
+    it "power hitters get more extra-base hits" $
+      map (\slg -> extraBaseShare (Player "B" 3 0.260 0.330 slg Nothing)) [0.300, 0.420, 0.550]
+        `shouldSatisfy` (\xs -> and (zipWith (<) xs (drop 1 xs)))
+
+  describe "league schedule" $ do
+    it "needs at least two teams" $
+      schedule [1] `shouldBe` []
+
+    it "lasts the full season" $
+      length (schedule [1, 2, 3, 4]) `shouldBe` seasonRounds
+
+    it "alternates home and away for two teams" $
+      map (map matchHome) (take 2 (schedule [1, 2])) `shouldBe` [[1], [2]]
+
+    it "plays every team at most once per round" $
+      property $ \(Positive n) ->
+        let ids = [1 .. min 12 n + 1]
+         in all (noRepeats . concatMap (\m -> [matchHome m, matchAway m])) (schedule ids)
+
+    it "gives one team a bye per round when the count is odd" $
+      map length (schedule [1, 2, 3]) `shouldBe` replicate seasonRounds 1
 
   -- -------------------------------------------------------------------------
   -- Differential Random Testing (Lean reference oracle)

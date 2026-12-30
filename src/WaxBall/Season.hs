@@ -1,50 +1,70 @@
 {-# LANGUAGE DeriveAnyClass #-}
 {-# LANGUAGE DeriveGeneric #-}
-{-# LANGUAGE DuplicateRecordFields #-}
 
--- This module contains Season logic for managing a 10-game season.
+-- This module contains Season logic for a league season of scheduled rounds.
 -- Follows the same patterns as WaxBall.Game with StateT monad usage.
 
 module WaxBall.Season
   ( SeasonState (..),
     GameResult (..),
-    SeasonRef,
+    LeagueTeam (..),
     TeamStats (..),
     WinningTeam (..),
     Season,
+    emptySeason,
     newSeasonState,
-    setHomeLineup,
-    setAwayLineup,
-    startNextGame,
-    recordGameResult,
-    getCurrentSeasonState,
+    hasStarted,
     isSeasonComplete,
-    runStartNextGame,
-    runRecordGameResult,
+    currentMatchups,
+    playRound,
+    sideOf,
+    teamWon,
+    teamStats,
+    standings,
+    teamGames,
+    winnerFor,
+    runPlayRound,
   )
 where
 
 import Control.Monad.State
 import Data.Aeson (FromJSON, ToJSON)
 import Data.IORef
+import Data.List (find, sortOn)
+import Data.Maybe (fromMaybe)
+import Data.Ord (Down (..))
 import GHC.Generics (Generic)
-import WaxBall.Game (AwayTeam, GameState (..), HomeTeam, Player, initialGameState, newGameState)
+import WaxBall.Game (GameState (..), Player, initialGameState, newGameState)
+import WaxBall.League (Matchup (..), TeamId, schedule)
+import WaxBall.State (playGameToCompletion)
 
 -- State Transformer for Season logic (following WaxBall.Game pattern)
 type Season = StateT SeasonState IO
 
--- Union type for winning team
+-- Union type for winning team, also used for the side a team played on
 data WinningTeam = HomeTeam | AwayTeam
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
+
+-- An account's saved team, loaded fresh before each round
+data LeagueTeam = LeagueTeam
+  { teamId :: TeamId,
+    teamName :: String,
+    lineup :: [Player],
+    startingPitcher :: Player
+  }
+  deriving (Show, Eq, Generic)
 
 -- Result of a completed game
 data GameResult = GameResult
   { gameNumber :: Int,
+    roundNumber :: Int,
+    homeTeamId :: TeamId,
+    awayTeamId :: TeamId,
     homeTeamScore :: Int,
     awayTeamScore :: Int,
     winningTeam :: WinningTeam,
     totalInnings :: Int,
-    gameState :: GameState -- Store final game state for detailed analysis
+    gameState :: Maybe GameState -- Nothing when loaded from storage; see User.SeasonStore.loadGameState
   }
   deriving (Show, Eq, Generic)
 
@@ -57,127 +77,121 @@ data TeamStats = TeamStats
   }
   deriving (Show, Eq, Generic, ToJSON, FromJSON)
 
--- State for a 10-game season
 data SeasonState = SeasonState
-  { currentGameNumber :: Int, -- 1-10, or 11 if season is complete
-    homeTeam :: HomeTeam,
-    awayTeam :: AwayTeam,
-    homePitcher :: Player, -- Pitcher for the home team
-    awayPitcher :: Player, -- Pitcher for the away team
-    gameResults :: [GameResult], -- Completed games (length 0-10)
-    homeTeamStats :: TeamStats,
-    awayTeamStats :: TeamStats,
-    currentGameState :: Maybe GameState -- Current ongoing game (if any)
+  { currentRound :: Int, -- 1-based; past the schedule once complete
+    leagueTeams :: [(TeamId, String)],
+    rounds :: [[Matchup]],
+    gameResults :: [GameResult] -- Newest first
   }
   deriving (Show, Eq, Generic)
 
--- Thread-safe reference to season state
-type SeasonRef = IORef SeasonState
+emptySeason :: SeasonState
+emptySeason = newSeasonState []
 
--- Create initial empty team stats
-emptyTeamStats :: TeamStats
-emptyTeamStats = TeamStats 0 0 0 0
-
--- Create a new season state with given teams
-newSeasonState :: HomeTeam -> AwayTeam -> Player -> Player -> SeasonState
-newSeasonState homeTeam' awayTeam' homePitcher' awayPitcher' =
+newSeasonState :: [(TeamId, String)] -> SeasonState
+newSeasonState teams =
   SeasonState
-    { currentGameNumber = 1,
-      homeTeam = homeTeam',
-      awayTeam = awayTeam',
-      homePitcher = homePitcher',
-      awayPitcher = awayPitcher',
-      gameResults = [],
-      homeTeamStats = emptyTeamStats,
-      awayTeamStats = emptyTeamStats,
-      currentGameState = Nothing
+    { currentRound = 1,
+      leagueTeams = teams,
+      rounds = schedule (map fst teams),
+      gameResults = []
     }
 
--- Override the home team's lineup and starting pitcher (e.g. from the cards the
--- user picked on the next-game page). DuplicateRecordFields disambiguates the
--- SeasonState fields from the same-named GameState fields by the value's type.
-setHomeLineup :: HomeTeam -> Player -> SeasonState -> SeasonState
-setHomeLineup lineup pitcher s = s {homeTeam = lineup, homePitcher = pitcher}
+hasStarted :: SeasonState -> Bool
+hasStarted = not . null . rounds
 
-setAwayLineup :: AwayTeam -> Player -> SeasonState -> SeasonState
-setAwayLineup lineup pitcher s = s {awayTeam = lineup, awayPitcher = pitcher}
-
--- Start the next game in the season (StateT version)
-startNextGame :: Season (Maybe GameState)
-startNextGame = do
-  seasonState <- get
-  if isSeasonComplete seasonState
-    then return Nothing
-    else case currentGameState seasonState of
-      Just ongoing -> return (Just ongoing) -- Return ongoing game
-      Nothing -> do
-        -- Initialize new game state with teams and pitchers from season.
-        -- Use pattern matching to unambiguously extract SeasonState fields that
-        -- share names with GameState fields (homePitcher, awayPitcher).
-        let SeasonState {homePitcher = hp, awayPitcher = ap, homeTeam = ht, awayTeam = at} = seasonState
-        (_, initializedGameState) <- liftIO $ runStateT (initialGameState ht at hp ap) newGameState
-        -- Store the game state in the season
-        put $ seasonState {currentGameState = Just initializedGameState}
-        return (Just initializedGameState)
-
--- Record the result of a completed game and update season state (StateT version)
-recordGameResult :: GameState -> Season ()
-recordGameResult finalGameState = do
-  seasonState <- get
-  let gameNum = currentGameNumber seasonState
-      finalHomeScore = homeScore finalGameState
-      finalAwayScore = awayScore finalGameState
-      winner = if finalHomeScore > finalAwayScore then HomeTeam else AwayTeam
-      innings = inning finalGameState
-
-      result =
-        GameResult
-          { gameNumber = gameNum,
-            homeTeamScore = finalHomeScore,
-            awayTeamScore = finalAwayScore,
-            winningTeam = winner,
-            totalInnings = innings,
-            gameState = finalGameState
-          }
-
-      -- Update team stats
-      newHomeStats =
-        if winner == HomeTeam
-          then (homeTeamStats seasonState) {wins = wins (homeTeamStats seasonState) + 1, totalRuns = totalRuns (homeTeamStats seasonState) + finalHomeScore, totalRunsAllowed = totalRunsAllowed (homeTeamStats seasonState) + finalAwayScore}
-          else (homeTeamStats seasonState) {losses = losses (homeTeamStats seasonState) + 1, totalRuns = totalRuns (homeTeamStats seasonState) + finalHomeScore, totalRunsAllowed = totalRunsAllowed (homeTeamStats seasonState) + finalAwayScore}
-
-      newAwayStats =
-        if winner == AwayTeam
-          then (awayTeamStats seasonState) {wins = wins (awayTeamStats seasonState) + 1, totalRuns = totalRuns (awayTeamStats seasonState) + finalAwayScore, totalRunsAllowed = totalRunsAllowed (awayTeamStats seasonState) + finalHomeScore}
-          else (awayTeamStats seasonState) {losses = losses (awayTeamStats seasonState) + 1, totalRuns = totalRuns (awayTeamStats seasonState) + finalAwayScore, totalRunsAllowed = totalRunsAllowed (awayTeamStats seasonState) + finalHomeScore}
-
-  put $
-    seasonState
-      { currentGameNumber = gameNum + 1,
-        gameResults = result : gameResults seasonState,
-        homeTeamStats = newHomeStats,
-        awayTeamStats = newAwayStats,
-        currentGameState = Nothing -- Clear current game since it's finished
-      }
-
--- Get current season state (read-only)
-getCurrentSeasonState :: SeasonRef -> IO SeasonState
-getCurrentSeasonState = readIORef
-
--- Check if season is complete (all 10 games played)
 isSeasonComplete :: SeasonState -> Bool
-isSeasonComplete seasonState = currentGameNumber seasonState > 10
+isSeasonComplete s = hasStarted s && currentRound s > length (rounds s)
 
--- Wrapper functions for IORef integration (following WaxBall.State pattern)
-runStartNextGame :: SeasonRef -> IO (Maybe GameState)
-runStartNextGame seasonRef = do
-  currentState <- readIORef seasonRef
-  (result, newState) <- runStateT startNextGame currentState
-  writeIORef seasonRef newState
-  return result
+currentMatchups :: SeasonState -> [Matchup]
+currentMatchups s = concat (take 1 (drop (currentRound s - 1) (rounds s)))
 
-runRecordGameResult :: SeasonRef -> GameState -> IO ()
-runRecordGameResult seasonRef finalGameState = do
-  currentState <- readIORef seasonRef
-  (_, newState) <- runStateT (recordGameResult finalGameState) currentState
-  writeIORef seasonRef newState
+-- Play every game in the current round with each team's saved lineup.
+playRound :: [LeagueTeam] -> Season (Either String ())
+playRound teams = do
+  seasonState <- get
+  case roundGames teams seasonState of
+    Left msg -> return (Left msg)
+    Right games -> do
+      mapM_ playMatch games
+      modify (\s -> s {currentRound = currentRound s + 1})
+      return (Right ())
+
+roundGames :: [LeagueTeam] -> SeasonState -> Either String [(LeagueTeam, LeagueTeam)]
+roundGames teams s
+  | not (hasStarted s) = Left "Start a season first."
+  | isSeasonComplete s = Left "The season is over."
+  | otherwise = mapM (matchTeams s teams) (currentMatchups s)
+
+matchTeams :: SeasonState -> [LeagueTeam] -> Matchup -> Either String (LeagueTeam, LeagueTeam)
+matchTeams s teams (Matchup home away) = (,) <$> findTeam home <*> findTeam away
+  where
+    findTeam tid = maybe (Left (missing tid)) Right (find ((== tid) . teamId) teams)
+    missing tid = fromMaybe "A league team" (lookup tid (leagueTeams s)) ++ " needs a saved team before this round."
+
+playMatch :: (LeagueTeam, LeagueTeam) -> Season ()
+playMatch (home, away) = do
+  (_, initial) <- liftIO $ runStateT (initialGameState (lineup home) (lineup away) (startingPitcher home) (startingPitcher away)) newGameState
+  gameRef <- liftIO $ newIORef initial
+  final <- liftIO $ playGameToCompletion gameRef
+  modify (recordGame (teamId home) (teamId away) final)
+
+recordGame :: TeamId -> TeamId -> GameState -> SeasonState -> SeasonState
+recordGame home away final s = s {gameResults = result : gameResults s}
+  where
+    result =
+      GameResult
+        { gameNumber = length (gameResults s) + 1,
+          roundNumber = currentRound s,
+          homeTeamId = home,
+          awayTeamId = away,
+          homeTeamScore = homeScore final,
+          awayTeamScore = awayScore final,
+          winningTeam = winnerFor (homeScore final) (awayScore final),
+          totalInnings = inning final,
+          gameState = Just final
+        }
+
+winnerFor :: Int -> Int -> WinningTeam
+winnerFor home away = if home > away then HomeTeam else AwayTeam
+
+sideOf :: TeamId -> GameResult -> Maybe WinningTeam
+sideOf tid result
+  | homeTeamId result == tid = Just HomeTeam
+  | awayTeamId result == tid = Just AwayTeam
+  | otherwise = Nothing
+
+teamWon :: TeamId -> GameResult -> Bool
+teamWon tid result = sideOf tid result == Just (winningTeam result)
+
+teamGames :: TeamId -> [GameResult] -> [GameResult]
+teamGames tid = filter ((/= Nothing) . sideOf tid)
+
+teamStats :: TeamId -> [GameResult] -> TeamStats
+teamStats tid results = foldr (addGame tid) (TeamStats 0 0 0 0) (teamGames tid results)
+
+addGame :: TeamId -> GameResult -> TeamStats -> TeamStats
+addGame tid result ts =
+  ts
+    { wins = wins ts + fromEnum won,
+      losses = losses ts + fromEnum (not won),
+      totalRuns = totalRuns ts + scored,
+      totalRunsAllowed = totalRunsAllowed ts + allowed
+    }
+  where
+    won = teamWon tid result
+    (scored, allowed)
+      | sideOf tid result == Just HomeTeam = (homeTeamScore result, awayTeamScore result)
+      | otherwise = (awayTeamScore result, homeTeamScore result)
+
+-- Most wins first, then best run differential.
+standings :: SeasonState -> [((TeamId, String), TeamStats)]
+standings s = sortOn rank [(team, teamStats (fst team) (gameResults s)) | team <- leagueTeams s]
+  where
+    rank (_, ts) = (Down (wins ts), Down (totalRuns ts - totalRunsAllowed ts))
+
+-- Play the current round of a loaded season, returning the season after it.
+runPlayRound :: [LeagueTeam] -> SeasonState -> IO (Either String SeasonState)
+runPlayRound teams seasonState = do
+  (result, played) <- runStateT (playRound teams) seasonState
+  return (played <$ result)

@@ -1,6 +1,6 @@
-// "lineup-builder" behavior — build a team for the next game from cards.
+// "lineup-builder" behavior — build the account's league team from cards.
 //
-// The next-game page (View.NextGame) renders the user's collection as
+// The team page (View.Team) renders the user's collection as
 // `.ng-card` tiles tagged with data-player-id / -type / -name, plus a batting
 // order `<ol id="ng-lineup">`, a pitcher slot, two hidden inputs and a submit
 // button. Clicking a batter card adds/removes it from the batting order (max 9);
@@ -8,6 +8,7 @@
 // reorderable via SortableJS. We keep the hidden `order` (comma-separated batter
 // ids, in batting order) and `pitcher` inputs in sync and only enable submit
 // once exactly 9 batters and a pitcher are chosen. The server reads those fields.
+// The hidden inputs arrive holding the saved team, which is restored on load.
 
 import Sortable from "sortablejs";
 import { qsa } from "../lib/dom";
@@ -24,6 +25,8 @@ export const lineupBuilder = (root: HTMLElement): void => {
   if (!lineup || !pitcherSlot || !orderInput || !pitcherInput || !submit) return;
 
   let pitcherId: string | null = null;
+  const savedOrder = orderInput.value.split(",").filter(Boolean);
+  const savedPitcher = pitcherInput.value;
 
   const cardById = (id: string): HTMLElement | null =>
     root.querySelector<HTMLElement>(`.ng-card[data-player-id="${id}"]`);
@@ -134,6 +137,16 @@ export const lineupBuilder = (root: HTMLElement): void => {
     preventOnFilter: false,
     onEnd: sync,
   });
+
+  const savedName = (id: string): string | null =>
+    cardById(id)?.getAttribute("data-player-name") ?? null;
+
+  for (const id of savedOrder) {
+    const name = savedName(id);
+    if (name !== null) addBatter(id, name);
+  }
+  const pitcherName = savedName(savedPitcher);
+  if (savedPitcher && pitcherName !== null) setPitcher(savedPitcher, pitcherName);
 
   sync();
 };

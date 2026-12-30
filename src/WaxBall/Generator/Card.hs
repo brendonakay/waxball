@@ -10,7 +10,6 @@ module WaxBall.Generator.Card
     collectionBatters,
     collectionPitchers,
     drawCollection,
-    draftLineup,
     randomCard,
     randomCardType,
     randomPlayer,
@@ -56,9 +55,6 @@ collectionBatters = 12
 collectionPitchers :: Int
 collectionPitchers = 3
 
-lineupSize :: Int
-lineupSize = 9
-
 -- Distinct batters and pitchers drawn from the given rosters.
 drawCollection :: [a] -> [a] -> Rand [CardDraft a]
 drawCollection batters pitchers = do
@@ -71,18 +67,6 @@ drawPlayers role n roster = do
   picked <- take n <$> shuffle roster
   generated <- replicateM (n - length picked) (randomPlayer role)
   return (map Existing picked ++ map Generated generated)
-
--- 9 distinct batters and a pitcher, or Nothing when the pool is too small.
-draftLineup :: [a] -> [a] -> Rand (Maybe ([a], a))
-draftLineup batters pitchers = do
-  bs <- take lineupSize <$> shuffle batters
-  ps <- shuffle pitchers
-  return (lineupFrom bs ps)
-
-lineupFrom :: [a] -> [a] -> Maybe ([a], a)
-lineupFrom bs (p : _)
-  | length bs == lineupSize = Just (bs, p)
-lineupFrom _ _ = Nothing
 
 randomCard :: CardPlayer a -> Rand (CardDraft a)
 randomCard p = CardDraft p <$> randomCardType
@@ -141,11 +125,12 @@ randomIdentity = do
   team <- pick teams
   return (first ++ " " ++ lastName, num, team)
 
+-- From the Fighting Baseball roster meme.
 firstNames :: [String]
-firstNames = ["Hank", "Walt", "Lou", "Eddie", "Frank", "Roy", "Gil", "Art", "Vern", "Sal", "Buck", "Chet", "Dale", "Rudy", "Moe", "Otis"]
+firstNames = ["Sleve", "Onson", "Darryl", "Anatoli", "Rey", "Glenallen", "Mario", "Raul", "Kevin", "Tony", "Bobson", "Willie", "Jeromy", "Scott", "Shown", "Dean", "Mike", "Dwigt", "Tim", "Karl", "Todd"]
 
 lastNames :: [String]
-lastNames = ["Callahan", "Brennan", "Kowalski", "Delgado", "Whitfield", "Marsh", "Harlan", "Pruitt", "Lindqvist", "Moreno", "Fischer", "Doyle", "Hollis", "Tanaka", "Okafor", "Vance"]
+lastNames = ["McDichael", "Sweemey", "Archideld", "Smorin", "McSriff", "Mixon", "McRlwain", "Chamgerlain", "Nogilny", "Smehrik", "Dugnutt", "Dustice", "Gride", "Dourque", "Furcotte", "Wesrey", "Truk", "Rortugal", "Sandaele", "Dandleton", "Sernandez", "Bonzalez"]
 
 teams :: [String]
 teams = ["Angels", "Dodgers", "Braves", "Padres", "Yankees", "Phillies", "Blue Jays", "Mets", "Astros", "Rangers", "Marlins", "Orioles"]

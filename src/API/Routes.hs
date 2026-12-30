@@ -8,16 +8,19 @@ module API.Routes where
 import API.Handlers
   ( gameFrameHandler,
     gameViewHandler,
-    gamesPageHandler,
     loginHandler,
     loginPageHandler,
     logoutHandler,
-    nextSeasonGameHandler,
+    pastSeasonHandler,
+    pastSeasonsHandler,
     personalCollectionPageHandler,
+    playRoundHandler,
     registerHandler,
+    saveTeamHandler,
     seasonPageHandler,
+    seasonScheduleHandler,
     startNewSeasonHandler,
-    startSeasonGameHandler,
+    teamPageHandler,
     userPageHandler,
   )
 import Database.SQLite.Simple (Connection)
@@ -26,11 +29,11 @@ import Servant.Auth as SA
 import Servant.Auth.Server (AuthResult (..), throwAll)
 import qualified Servant.Auth.Server as SAS
 import Servant.HTML.Blaze (HTML)
+import Store.API (StoreAPI, storeServer)
 import Text.Blaze.Html (Html)
 import User.AuthenticatedUser (AuthenticatedUser)
 import WaiAppStatic.Storage.Filesystem (defaultWebAppSettings)
 import WaiAppStatic.Types (MaxAge (NoCache), StaticSettings (..))
-import WaxBall.Season (SeasonRef)
 
 -- API Types
 
@@ -50,31 +53,37 @@ type PublicAPI =
     :<|> "static" :> Raw
 
 -- Protected API (authentication required)
-type ProtectedAPI =
-  Auth '[SA.Cookie] AuthenticatedUser
-    :> ( -- Pages
-         -- /user (user dashboard page)
-         "user" :> Get '[HTML] Html
-           :<|> "personal-collection" :> Get '[HTML] Html
-           -- /season (dedicated season page)
-           :<|> "season" :> Get '[HTML] Html
-           -- /games (stub games page)
-           :<|> "games" :> Get '[HTML] Html
-           -- /game-frame (HTMX fragment for landing page game shell)
-           :<|> "game-frame" :> Get '[HTML] Html
-           --
-           -- Containers & Data
-           -- /start-season (start a new 10-game season)
-           :<|> "start-season" :> Post '[HTML] Html
-           -- /start-game (starts next game in season with the selected lineup)
-           :<|> "start-game"
-             :> ReqBody '[FormUrlEncoded] [(String, String)]
-             :> Post '[HTML] Html
-           -- /game-view (renders a completed game's board at a given log step)
-           :<|> "game-view" :> QueryParam "game" Int :> QueryParam "step" Int :> Get '[HTML] Html
-           -- /next-game (renders the card-based lineup selection for the next game)
-           :<|> "next-game" :> Post '[HTML] Html
-       )
+type ProtectedAPI = Auth '[SA.Cookie] AuthenticatedUser :> ProtectedRoutes
+
+type ProtectedRoutes =
+  -- Pages
+  -- /user (user dashboard page)
+  "user" :> Get '[HTML] Html
+    :<|> "personal-collection" :> Get '[HTML] Html
+    -- /season (dedicated season page)
+    :<|> "season" :> Get '[HTML] Html
+    -- /seasons, /seasons/:id and any season's schedule fragment
+    :<|> "seasons" :> Get '[HTML] Html
+    :<|> "seasons" :> Capture "seasonId" Int :> Get '[HTML] Html
+    :<|> "seasons" :> Capture "seasonId" Int :> "games" :> Get '[HTML] Html
+    -- /store (move cards between the collection and the global pool)
+    :<|> "store" :> StoreAPI
+    -- /game-frame (the dashboard's #game-shell fragment)
+    :<|> "game-frame" :> Get '[HTML] Html
+    -- /team (lineup builder for the account's league team)
+    :<|> "team" :> Get '[HTML] Html
+    --
+    -- Containers & Data
+    -- /team (saves the selected lineup as the account's team)
+    :<|> "team"
+      :> ReqBody '[FormUrlEncoded] [(String, String)]
+      :> Post '[HTML] Html
+    -- /start-season (start a league season with every saved team)
+    :<|> "start-season" :> Post '[HTML] Html
+    -- /play-round (simulates every game in the current round)
+    :<|> "play-round" :> Post '[HTML] Html
+    -- /game-view (renders a completed game's board at a given log step)
+    :<|> "game-view" :> QueryParam "season" Int :> QueryParam "game" Int :> QueryParam "step" Int :> QueryFlag "dashboard" :> Get '[HTML] Html
 
 -- Combined API
 type API = PublicAPI :<|> ProtectedAPI
@@ -92,32 +101,22 @@ publicServer dbConn cookieSettings jwtSettings =
     :<|> serveDirectoryWith (defaultWebAppSettings "static") {ssMaxAge = NoCache}
 
 -- Protected server handlers
-protectedServer ::
-  Connection ->
-  SeasonRef ->
-  AuthResult AuthenticatedUser ->
-  Server
-    ( "user" :> Get '[HTML] Html
-        :<|> "personal-collection" :> Get '[HTML] Html
-        :<|> "season" :> Get '[HTML] Html
-        :<|> "games" :> Get '[HTML] Html
-        :<|> "game-frame" :> Get '[HTML] Html
-        :<|> "start-season" :> Post '[HTML] Html
-        :<|> "start-game" :> ReqBody '[FormUrlEncoded] [(String, String)] :> Post '[HTML] Html
-        :<|> "game-view" :> QueryParam "game" Int :> QueryParam "step" Int :> Get '[HTML] Html
-        :<|> "next-game" :> Post '[HTML] Html
-    )
-protectedServer dbConn seasonRef (Authenticated user) =
-  userPageHandler dbConn user seasonRef
+protectedServer :: Connection -> AuthResult AuthenticatedUser -> Server ProtectedRoutes
+protectedServer dbConn (Authenticated user) =
+  userPageHandler dbConn user
     :<|> personalCollectionPageHandler dbConn user
-    :<|> seasonPageHandler user seasonRef
-    :<|> gamesPageHandler user
-    :<|> gameFrameHandler user seasonRef
-    :<|> startNewSeasonHandler dbConn user seasonRef
-    :<|> startSeasonGameHandler dbConn user seasonRef
-    :<|> gameViewHandler user seasonRef
-    :<|> nextSeasonGameHandler dbConn user seasonRef
-protectedServer _ _ _ = throwAll toLogin
+    :<|> seasonPageHandler dbConn user
+    :<|> pastSeasonsHandler dbConn user
+    :<|> pastSeasonHandler dbConn user
+    :<|> seasonScheduleHandler dbConn user
+    :<|> storeServer dbConn user
+    :<|> gameFrameHandler dbConn user
+    :<|> teamPageHandler dbConn user
+    :<|> saveTeamHandler dbConn user
+    :<|> startNewSeasonHandler dbConn
+    :<|> playRoundHandler dbConn user
+    :<|> gameViewHandler dbConn user
+protectedServer _ _ = throwAll toLogin
 
 -- Unauthenticated: Refresh sends page loads to login, HX-Redirect does the same for htmx requests.
 toLogin :: ServerError
@@ -132,13 +131,13 @@ toLogin =
     }
 
 -- Combined server
-server :: Connection -> SeasonRef -> SAS.CookieSettings -> SAS.JWTSettings -> Server API
-server dbConn seasonRef cookieSettings jwtSettings =
+server :: Connection -> SAS.CookieSettings -> SAS.JWTSettings -> Server API
+server dbConn cookieSettings jwtSettings =
   publicServer dbConn cookieSettings jwtSettings
-    :<|> protectedServer dbConn seasonRef
+    :<|> protectedServer dbConn
 
--- Create the application with a database connection and season state
+-- Create the application with a database connection
 -- Note: The context will be set up in Main.hs
-app :: Context '[SAS.CookieSettings, SAS.JWTSettings] -> Connection -> SeasonRef -> Application
-app ctx@(cookieSettings :. jwtSettings :. EmptyContext) dbConn seasonRef =
-  serveWithContext (Proxy :: Proxy API) ctx (server dbConn seasonRef cookieSettings jwtSettings)
+app :: Context '[SAS.CookieSettings, SAS.JWTSettings] -> Connection -> Application
+app ctx@(cookieSettings :. jwtSettings :. EmptyContext) dbConn =
+  serveWithContext (Proxy :: Proxy API) ctx (server dbConn cookieSettings jwtSettings)

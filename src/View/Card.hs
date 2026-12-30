@@ -1,10 +1,9 @@
 -- Shared baseball-card rendering, used by both the personal-collection page and
--- the next-game selection page. The card back branches on player type: batters
--- show AVG / OBP / SLG; pitchers show a fuller line (ERA, WHIP, SO, IP, W-L)
--- plus their own AVG. Only era feeds the simulation — the rest is card flavor.
+-- the team page. The card back shows only stats the simulation reads: AVG / OBP
+-- / SLG for batters, ERA for pitchers.
 module View.Card
   ( cardFlip,
-    cardStats,
+    cardPick,
     cardBack,
     cardTypeLabel,
     formatAverage,
@@ -45,51 +44,44 @@ cardFlipper card pitching =
     ! A.role (stringValue "button")
     ! customAttribute (stringTag "aria-pressed") (stringValue "false")
     ! customAttribute (stringTag "aria-label") (stringValue ("Flip card: " ++ G.name (player card)))
-    $ H.div ! A.class_ (stringValue "pc-card-flipper")
-    $ do
-      -- Front face: the printed card artwork (face-up by default).
-      H.div ! A.class_ (stringValue "pc-card-face pc-card-front") $
-        H.img
-          ! A.class_ (stringValue "pc-card-front-art")
-          ! A.src (stringValue "/static/img/card-front.jpg")
-          ! A.alt (stringValue "Baseball card")
-      -- Back face: stats (revealed on flip).
-      H.div ! A.class_ (stringValue "pc-card-face pc-card-back") $
-        cardBack card pitching
+    $ cardFaces card pitching
 
--- The stats face alone, in the same frame as the flip card.
-cardStats :: Card -> Maybe PitchingStats -> Html
-cardStats card pitching =
-  H.div ! A.class_ (stringValue "pc-card-flip") $
-    H.div ! A.class_ (stringValue "pc-card-face") $
+-- Stats face up; the team page flips it to the artwork once the card is picked.
+cardPick :: Card -> Maybe PitchingStats -> Html
+cardPick card pitching =
+  H.div ! A.class_ (stringValue "pc-card-flip pc-card-pick") $
+    cardFaces card pitching
+
+cardFaces :: Card -> Maybe PitchingStats -> Html
+cardFaces card pitching =
+  H.div ! A.class_ (stringValue "pc-card-flipper") $ do
+    -- Front face: the printed card artwork (face-up by default).
+    H.div ! A.class_ (stringValue "pc-card-face pc-card-front") $
+      H.img
+        ! A.class_ (stringValue "pc-card-front-art")
+        ! A.src (stringValue "/static/img/card-front.jpg")
+        ! A.alt (stringValue "Baseball card")
+    -- Back face: stats (revealed on flip).
+    H.div ! A.class_ (stringValue "pc-card-face pc-card-back") $
       cardBack card pitching
 
--- The card back: header, photo placeholder, the type-appropriate stat block and
--- the rarity badge. Rendered standalone by the selection page.
+-- The card back: a strip of card info, then the player and their game stats.
 cardBack :: Card -> Maybe PitchingStats -> Html
 cardBack card pitching = do
-  H.div ! A.class_ (stringValue "pc-card-header") $ do
-    H.span ! A.class_ (stringValue "pc-set-name") $ H.toHtml $ C.number card
-    H.span ! A.class_ (stringValue "pc-jersey") $
-      H.toHtml $
-        "#" ++ show (G.number (player card))
-  H.div ! A.class_ (stringValue "pc-photo-area") $
-    H.toHtml "\9670 PHOTO \9670"
+  H.div ! A.class_ (stringValue "pc-card-strip") $ do
+    H.span $ H.toHtml (cardSet card)
+    H.span $ H.toHtml ("#" ++ show (C.number card) ++ " " ++ cardTypeLabel (cardType card))
   H.div ! A.class_ (stringValue "pc-card-body") $ do
-    H.div ! A.class_ (stringValue "pc-player-name") $
-      H.toHtml $
-        G.name (player card)
-    H.div ! A.class_ (stringValue "pc-team") $
-      H.toHtml $
-        team card
+    H.div ! A.class_ (stringValue "pc-player-head") $ do
+      H.div ! A.class_ (stringValue "pc-player-name") $ H.toHtml (G.name (player card))
+      H.div ! A.class_ (stringValue "pc-player-meta") $ do
+        H.span ! A.class_ (stringValue "pc-jersey") $
+          H.toHtml ("#" ++ show (G.number (player card)))
+        H.span ! A.class_ (stringValue "pc-team") $ H.toHtml (team card)
     case pitching of
-      Just ps -> pitcherStats (player card) ps
+      Just _ -> pitcherStats (player card)
       Nothing -> batterStats (player card)
-  H.div ! A.class_ (stringValue "pc-type-badge") $
-    H.toHtml $
-      cardTypeLabel (cardType card)
 
--- Batter line: AVG / OBP / SLG.
 batterStats :: Player -> Html
 batterStats p =
   H.div ! A.class_ (stringValue "pc-stats-row") $ do
@@ -97,17 +89,10 @@ batterStats p =
     statCell "OBP" (formatAverage (onBasePercentage p))
     statCell "SLG" (formatAverage (sluggingPercentage p))
 
--- Pitcher line: ERA / WHIP / SO on top, IP / W-L / AVG below.
-pitcherStats :: Player -> PitchingStats -> Html
-pitcherStats p ps = do
-  H.div ! A.class_ (stringValue "pc-stats-row") $ do
+pitcherStats :: Player -> Html
+pitcherStats p =
+  H.div ! A.class_ (stringValue "pc-stats-row pc-stats-row-single") $
     statCell "ERA" (maybe "-" (showFixed 2) (era p))
-    statCell "WHIP" (showFixed 2 (psWhip ps))
-    statCell "SO" (show (psStrikeouts ps))
-  H.div ! A.class_ (stringValue "pc-stats-row pc-stats-row-2") $ do
-    statCell "IP" (showFixed 1 (psInningsPitched ps))
-    statCell "W-L" (show (psWins ps) ++ "-" ++ show (psLosses ps))
-    statCell "AVG" (formatAverage (battingAverage p))
 
 statCell :: String -> String -> Html
 statCell label value =
@@ -131,6 +116,6 @@ formatAverage avg =
         2 -> ".0" ++ formatted
         _ -> "." ++ formatted
 
--- Fixed-decimal formatting for ERA / WHIP / IP.
+-- Fixed-decimal formatting for ERA.
 showFixed :: Int -> Double -> String
 showFixed n x = showFFloat (Just n) x ""

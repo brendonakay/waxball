@@ -3,32 +3,32 @@
 
 module API.Handlers where
 
+import Control.Applicative ((<|>))
 import Control.Monad.IO.Class (liftIO)
-import Control.Monad.State (evalState)
+import Data.ByteString (ByteString)
 import qualified Data.ByteString.Lazy.Char8 as L8
-import Data.IORef (modifyIORef', newIORef, writeIORef)
-import Data.List (find, nub)
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.List (find)
+import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Text as T
 import Database.SQLite.Simple (Connection)
 import Servant
 import Servant.Auth.Server as SAS
-import System.Random (newStdGen)
 import Text.Blaze.Html5 as H
 import Text.Read (readMaybe)
-import User.Auth (CardView (..), LoginCredentials (..), RegisterData (..), authenticateUser, createUser, fetchOpponentPool, fetchUserCardViews, loadPlayersByIds, loadSeasonTeams, validateRegistration)
+import User.Auth (LoginCredentials (..), RegisterData (..), authenticateUser, createUser, fetchUserCardViews, validateRegistration)
 import User.AuthenticatedUser (AuthenticatedUser (..))
+import User.Collection (maxCollection, ownedPlayerIds)
+import User.SeasonStore (currentSeasonId, loadCurrentSeason, loadGameState, loadSeasonById, pastSeasons, saveRound, startSeason)
+import User.Team (fetchLeagueTeams, loadTeam, saveTeam, validateLineup)
 import View.Auth (loginErrorHtml, loginFailedHtml, loginPageHtml, loginSuccessRedirectHtml, logoutHtml, registrationErrorHtml, registrationFailedHtml, registrationSuccessHtml)
-import View.Game (gameViewerHtml)
-import View.Games (gamesPageToHtml)
-import View.NextGame (nextGamePageToHtml)
+import View.Game (Replay (..), gameViewerHtml)
+import View.PastSeasons (pastSeasonsPageToHtml)
 import View.PersonalCollection (personalCollectionPageToHtml)
-import View.Season (gameFrameSeasonFragment, seasonPageToHtml)
-import View.User (userPageToHtml)
-import WaxBall.Game (GameState (..), Player)
-import WaxBall.Generator.Card (draftLineup)
-import WaxBall.Season (GameResult (..), SeasonRef, SeasonState (..), getCurrentSeasonState, newSeasonState, runRecordGameResult, runStartNextGame, setAwayLineup, setHomeLineup)
-import WaxBall.State (playGameToCompletion)
+import View.Season (pastSeasonPageToHtml, scheduleFragment, seasonPageToHtml)
+import View.Team (teamPageToHtml)
+import View.User (dashboardFragment, userPageToHtml)
+import WaxBall.Game (GameState (..))
+import WaxBall.Season (GameResult (..), LeagueTeam (..), SeasonState (..), emptySeason, hasStarted, isSeasonComplete, runPlayRound)
 
 loginPageHandler :: Handler Html
 loginPageHandler = return loginPageHtml
@@ -79,130 +79,133 @@ registerHandler dbConn formData = do
 logoutHandler :: Handler Html
 logoutHandler = return logoutHtml
 
--- User page handler - user dashboard with game shell
-userPageHandler :: Connection -> AuthenticatedUser -> SeasonRef -> Handler Html
-userPageHandler dbConn user seasonRef = do
-  seasonState <- liftIO $ getCurrentSeasonState seasonRef
+-- User page handler - status strip over the game shell
+userPageHandler :: Connection -> AuthenticatedUser -> Handler Html
+userPageHandler dbConn user = do
+  loaded <- liftIO $ loadCurrentSeason dbConn
   cardViews <- liftIO $ fetchUserCardViews dbConn (auId user)
-  return $ userPageToHtml user (length cardViews) seasonState
+  team <- liftIO $ loadTeam dbConn (auId user)
+  return $ userPageToHtml user (length cardViews) maxCollection (isJust team) (maybe emptySeason snd loaded)
 
--- Personal collection page handler - displays user's card collection
 personalCollectionPageHandler :: Connection -> AuthenticatedUser -> Handler Html
-personalCollectionPageHandler dbConn user = do
-  cardViews <- liftIO $ fetchUserCardViews dbConn (auId user)
-  return $ personalCollectionPageToHtml user cardViews
+personalCollectionPageHandler dbConn user =
+  personalCollectionPageToHtml user maxCollection <$> liftIO (fetchUserCardViews dbConn (auId user))
 
 -- Season page handler
-seasonPageHandler :: AuthenticatedUser -> SeasonRef -> Handler Html
-seasonPageHandler user seasonRef = do
-  seasonState <- liftIO $ getCurrentSeasonState seasonRef
-  return $ seasonPageToHtml user seasonState
+seasonPageHandler :: Connection -> AuthenticatedUser -> Handler Html
+seasonPageHandler dbConn user = do
+  loaded <- liftIO $ loadCurrentSeason dbConn
+  return $ seasonPageToHtml user (fst <$> loaded) (maybe emptySeason snd loaded)
 
--- Games stub page handler
-gamesPageHandler :: AuthenticatedUser -> Handler Html
-gamesPageHandler user = return $ gamesPageToHtml user
+-- The dashboard's #game-shell: the next round and recent games to replay.
+gameFrameHandler :: Connection -> AuthenticatedUser -> Handler Html
+gameFrameHandler dbConn user = do
+  loaded <- liftIO $ loadCurrentSeason dbConn
+  return $ dashboardFragment (auId user) (fst <$> loaded) (maybe emptySeason snd loaded)
 
--- Game frame handler - returns HTMX fragment for the landing page game shell.
--- Games are simulated to completion instantly when started, so there is never an
--- in-progress game to show here; always return the season summary fragment
--- (which lists completed games the user can click into for replay).
-gameFrameHandler :: AuthenticatedUser -> SeasonRef -> Handler Html
-gameFrameHandler _user seasonRef = do
-  seasonState <- liftIO $ getCurrentSeasonState seasonRef
-  return $ gameFrameSeasonFragment seasonState
+-- Start a league season with every account that has a valid saved team.
+startNewSeasonHandler :: Connection -> Handler Html
+startNewSeasonHandler dbConn = do
+  teams <- liftIO $ fetchLeagueTeams dbConn
+  loaded <- liftIO $ loadCurrentSeason dbConn
+  case loaded of
+    Just (_, s) | hasStarted s && not (isSeasonComplete s) -> throwError err400 {errBody = L8.pack "Finish the current season before starting a new one."}
+    _ | length teams < 2 -> throwError err400 {errBody = L8.pack "The league needs at least two accounts with a saved team."}
+    _ -> do
+      liftIO $ startSeason dbConn [(teamId t, teamName t) | t <- teams]
+      redirectTo "/user"
 
--- Start new season handler. Loads the away team + pitchers from the DB roster
--- (the user's picks override the home side at /start-game) and sends the user
--- straight to the card-based lineup selection for game 1, so every game in the
--- season is configured the same way.
-startNewSeasonHandler :: Connection -> AuthenticatedUser -> SeasonRef -> Handler Html
-startNewSeasonHandler dbConn user seasonRef = do
-  (homeTeam, awayTeam, homePitcher, awayPitcher) <- liftIO $ loadSeasonTeams dbConn
-  let newSeason = newSeasonState homeTeam awayTeam homePitcher awayPitcher
-  liftIO $ writeIORef seasonRef newSeason
+-- Simulate every game in the current round with the teams as saved right now,
+-- then Post-Redirect-Get to /user, where the results can be replayed.
+playRoundHandler :: Connection -> AuthenticatedUser -> Handler Html
+playRoundHandler dbConn user = do
+  loaded <- liftIO $ loadCurrentSeason dbConn
+  case loaded of
+    Just (seasonId, seasonState)
+      | auId user `elem` [tid | (tid, _) <- leagueTeams seasonState] -> do
+          teams <- liftIO $ fetchLeagueTeams dbConn
+          played <- liftIO $ runPlayRound teams seasonState
+          case played of
+            Left msg -> redirectOr "/user" (Left msg)
+            Right after -> do
+              saved <- liftIO $ saveRound dbConn seasonId seasonState after
+              redirectOr "/user" (if saved then Right () else Left "That round was already played.")
+    _ -> throwError err403 {errBody = L8.pack "Only teams in this season can play its rounds."}
+
+-- Team page handler - the lineup builder, filled with the saved team.
+teamPageHandler :: Connection -> AuthenticatedUser -> Handler Html
+teamPageHandler dbConn user = do
   cardViews <- liftIO $ fetchUserCardViews dbConn (auId user)
-  return $ nextGamePageToHtml user (currentGameNumber newSeason) cardViews
+  saved <- liftIO $ loadTeam dbConn (auId user)
+  return $ teamPageToHtml user cardViews saved
 
--- Start current season game handler — applies the lineup the user picked on the
--- next-game page (9 batters in batting order + a starting pitcher, posted as the
--- `order` and `pitcher` fields), simulates the entire game instantly, records the
--- result, and does a Post-Redirect-Get to /user. The completed game appears in
--- the season summary, where the user can click in to replay it.
-startSeasonGameHandler :: Connection -> AuthenticatedUser -> SeasonRef -> [(String, String)] -> Handler Html
-startSeasonGameHandler dbConn user seasonRef formData = do
-  cardViews <- liftIO $ fetchUserCardViews dbConn (auId user)
+-- Save the lineup posted by the team page (9 batters in batting order + a
+-- starting pitcher, as the `order` and `pitcher` fields).
+saveTeamHandler :: Connection -> AuthenticatedUser -> [(String, String)] -> Handler Html
+saveTeamHandler dbConn user formData = do
+  owned <- liftIO $ ownedPlayerIds dbConn (auId user)
   let batterIds = maybe [] parseIdList (lookup "order" formData)
       pitcherId = lookup "pitcher" formData >>= readMaybe
-  case validateLineup [cvPlayerId cv | cv <- cardViews] batterIds pitcherId of
+  case validateLineup owned batterIds pitcherId of
     Left msg -> throwError err400 {errBody = L8.pack msg}
     Right (bIds, pId) -> do
-      (batters, pitcher) <- loadLineup dbConn bIds pId
-      liftIO $ modifyIORef' seasonRef (setHomeLineup batters pitcher)
-  draftOpponent dbConn user seasonRef
-  maybeInitialState <- liftIO $ runStartNextGame seasonRef
-  case maybeInitialState of
-    Just initialState -> liftIO $ do
-      gameRef <- newIORef initialState
-      finalState <- playGameToCompletion gameRef
-      runRecordGameResult seasonRef finalState
-    Nothing -> return () -- Season complete; nothing to start
-  throwError err303 {errHeaders = [("Location", "/user")]}
+      liftIO $ saveTeam dbConn (auId user) bIds pId
+      redirectTo "/user"
 
--- Check a posted lineup against the player ids the user owns cards for.
-validateLineup :: [Int] -> [Int] -> Maybe Int -> Either String ([Int], Int)
-validateLineup _ _ Nothing = Left "Pick a starting pitcher."
-validateLineup owned batterIds (Just pitcherId)
-  | length batterIds /= 9 = Left "Pick exactly 9 batters."
-  | hasDuplicates batterIds = Left "Each batter can only appear once in the lineup."
-  | not (all (`elem` owned) batterIds) = Left "Every batter must be in your collection."
-  | pitcherId `notElem` owned = Left "The pitcher must be in your collection."
-  | otherwise = Right (batterIds, pitcherId)
+redirectOr :: ByteString -> Either String () -> Handler Html
+redirectOr _ (Left msg) = throwError err400 {errBody = L8.pack msg}
+redirectOr location (Right ()) = redirectTo location
 
-hasDuplicates :: [Int] -> Bool
-hasDuplicates xs = length (nub xs) /= length xs
-
-loadLineup :: Connection -> [Int] -> Int -> Handler ([Player], Player)
-loadLineup dbConn batterIds pitcherId = do
-  batters <- liftIO $ loadPlayersByIds dbConn batterIds
-  pitchers <- liftIO $ loadPlayersByIds dbConn [pitcherId]
-  case (length batters == length batterIds, listToMaybe pitchers) of
-    (True, Just pitcher) -> return (batters, pitcher)
-    _ -> throwError err400 {errBody = L8.pack "Some selected players could not be found."}
-
--- The away side drafts from the global pool, never from the user's collection.
-draftOpponent :: Connection -> AuthenticatedUser -> SeasonRef -> Handler ()
-draftOpponent dbConn user seasonRef = do
-  (batterIds, pitcherIds) <- liftIO $ fetchOpponentPool dbConn (auId user)
-  gen <- liftIO newStdGen
-  case evalState (draftLineup batterIds pitcherIds) gen of
-    Nothing -> throwError err500 {errBody = L8.pack "Not enough cards in the pool to draft an opponent."}
-    Just (bIds, pId) -> do
-      (batters, pitcher) <- loadLineup dbConn bIds pId
-      liftIO $ modifyIORef' seasonRef (setAwayLineup batters pitcher)
+redirectTo :: ByteString -> Handler Html
+redirectTo location = throwError err303 {errHeaders = [("Location", location)]}
 
 -- Parse a comma-separated list of player ids (e.g. "5,3,7"), dropping any blanks
 -- or non-numeric pieces.
 parseIdList :: String -> [Int]
 parseIdList s = [n | piece <- T.splitOn "," (T.pack s), Just n <- [readMaybe (T.unpack piece)]]
 
--- Game viewer handler — renders a completed game's board at a given pitch (step)
--- in its log. Prev/Next/jump controls re-request this endpoint with a new step.
-gameViewHandler :: AuthenticatedUser -> SeasonRef -> Maybe Int -> Maybe Int -> Handler Html
-gameViewHandler _user seasonRef maybeGameNum maybeStep = do
-  seasonState <- liftIO $ getCurrentSeasonState seasonRef
-  let maybeResult = maybeGameNum >>= \g -> find ((== g) . gameNumber) (gameResults seasonState)
-  case maybeResult of
-    Nothing -> return $ gameFrameSeasonFragment seasonState
-    Just result -> do
-      -- pitchLog is stored newest-first (cons); reverse for chronological stepping.
-      let chronological = reverse $ pitchLog (gameState result)
-          step = fromMaybe 0 maybeStep
-      return $ gameViewerHtml (gameNumber result) chronological step
+pastSeasonsHandler :: Connection -> AuthenticatedUser -> Handler Html
+pastSeasonsHandler dbConn user = pastSeasonsPageToHtml user <$> liftIO (pastSeasons dbConn)
 
--- Next season game handler — renders the card-based lineup selection page for
--- the upcoming game, populated from the user's personal collection.
-nextSeasonGameHandler :: Connection -> AuthenticatedUser -> SeasonRef -> Handler Html
-nextSeasonGameHandler dbConn user seasonRef = do
-  seasonState <- liftIO $ getCurrentSeasonState seasonRef
-  cardViews <- liftIO $ fetchUserCardViews dbConn (auId user)
-  return $ nextGamePageToHtml user (currentGameNumber seasonState) cardViews
+pastSeasonHandler :: Connection -> AuthenticatedUser -> Int -> Handler Html
+pastSeasonHandler dbConn user seasonId =
+  pastSeasonPageToHtml user seasonId <$> loadPastSeason dbConn seasonId
+
+seasonScheduleHandler :: Connection -> AuthenticatedUser -> Int -> Handler Html
+seasonScheduleHandler dbConn user seasonId =
+  liftIO (loadSeasonById dbConn seasonId) >>= maybe (throwError err404) (return . scheduleFragment (auId user) seasonId)
+
+-- The current season lives on /season.
+loadPastSeason :: Connection -> Int -> Handler SeasonState
+loadPastSeason dbConn seasonId = do
+  current <- liftIO $ currentSeasonId dbConn
+  if current == Just seasonId
+    then throwError err303 {errHeaders = [("Location", "/season")]}
+    else liftIO (loadSeasonById dbConn seasonId) >>= maybe (throwError err404) return
+
+-- Game viewer handler: renders a completed game's board at a given pitch (step)
+-- in its log. Without a season it replays from the current season.
+gameViewHandler :: Connection -> AuthenticatedUser -> Maybe Int -> Maybe Int -> Maybe Int -> Bool -> Handler Html
+gameViewHandler dbConn user maybeSeason maybeGameNum maybeStep fromDashboard = do
+  current <- liftIO $ currentSeasonId dbConn
+  case maybeSeason <|> current of
+    Nothing -> gameFrameHandler dbConn user
+    Just sid -> do
+      maybeState <- maybe (return Nothing) (liftIO . loadGameState dbConn sid) maybeGameNum
+      season <- liftIO $ loadSeasonById dbConn sid
+      maybe (back sid) return $ do
+        g <- maybeGameNum
+        final <- maybeState
+        s <- season
+        r <- find ((== g) . gameNumber) (gameResults s)
+        let nameOf tid = fromMaybe "?" (lookup tid (leagueTeams s))
+        -- pitchLog is stored newest-first (cons); reverse for chronological stepping.
+        return $
+          gameViewerHtml
+            (Replay sid g fromDashboard (nameOf (awayTeamId r)) (nameOf (homeTeamId r)))
+            (reverse (pitchLog final))
+            (fromMaybe 0 maybeStep)
+  where
+    back sid
+      | fromDashboard = gameFrameHandler dbConn user
+      | otherwise = seasonScheduleHandler dbConn user sid

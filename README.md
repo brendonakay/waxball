@@ -1,11 +1,12 @@
 # Baseball Dice Game
 
 This has become a playground for various interests of mine. Currently it is a:
+
 - Formally verified, using Lean;
 - Baseball simulation;
 - Card game;
 - Of which, the rules were originally inspired be this [dice
-game](https://milb.bamcontent.com/documents/8/5/8/313285858/BaseballDiceGame_LouisvilleBats.pdf).
+  game](https://milb.bamcontent.com/documents/8/5/8/313285858/BaseballDiceGame_LouisvilleBats.pdf).
 
 What I am calling: Waxball!
 
@@ -27,8 +28,8 @@ let the LLM assist with generating diagrams and drawings.
 
 I am a bit conflicted with the use of AI. Claude Code has helped nudge this
 project forward in a significant way. I cannot deny that. But I do not approve
-of ungoverned, full use of AI. I also do not support the clowns running the AI
-companies, or the public messaging and media of those companies.
+of ungoverned, full use of AI. I do not support the people running the AI
+companies or the public messaging and media of those companies.
 
 ## Did you say "Formally verified" at the top there?
 
@@ -39,14 +40,14 @@ verification on programs that I am familiar with.
 
 Currently, for this project I am using Lean to formally verify the game state,
 functions that operate on that state, and testing parity using an approach
-called *Differential Random Testing (DRT)*.
+called _Differential Random Testing (DRT)_.
 
 ### Differential Random Testing
 
-The formal proofs verify properties of a Lean *model* of the game logic. That
+The formal proofs verify properties of a Lean _model_ of the game logic. That
 model is a separate thing from the Haskell implementation, which means it is
 possible for the two to silently diverge. DRT closes that gap by making the
-Lean model *executable* and using it as a "reference oracle" against the running
+Lean model _executable_ and using it as a "reference oracle" against the running
 Haskell implementation.
 
 The flow looks like this:
@@ -96,12 +97,19 @@ decisions behind the Lean model, see the [Formal Verification Research](#formal-
 section below.
 
 ## TODO
+
 ### App
 
+- [ ] **Important: SQL connection handling.** One SQLite connection is shared
+      by every request, and season rounds now write in transactions. Two writes
+      at the same moment can collide. Add a connection pool or a lock (or move
+      to Postgres).
+- [ ] Initial pool set. The global pool is randomly generated on every start
+      until the game mechanics settle.
 - [ ] Logging and debug
 - [ ] Explicit exports from modules for cleaner code
 - [ ] Formalize more of the GameState functions and clean up unused game logic.
-  Can go hand in hand with the above.
+      Can go hand in hand with the above.
 - [ ] Persistence. Postgres or something.
 - [ ] Clean up dead code.
 
@@ -147,26 +155,11 @@ Each Game module should live in `src/Game/`
 - [x] SQLite for persistence.
 - [x] Formal verification of core game logic (Lean 4).
   - [.] Add Pitcher proofs: model `homePitcher`/`awayPitcher` in the Lean
-        `GameState` and prove the count/out/scoring transitions preserve them
-        (field isolation). The differential oracle currently echoes these fields
-        back verbatim from the input as a stop-gap so the round-trip stays a
-        complete `GameState`; replace that with model-serialized pitchers once
-        proven.
-
-## User Flow
-
-1. User logs in.
-2. User is brought to their landing page.
-3. The landing page displays:
-
-   - Team info
-   - Season info
-   - Card inventory
-   - Schedule
-   - Market, TBD
-
-4. The landing page links to detailed views of the various components
-   listed.
+    `GameState` and prove the count/out/scoring transitions preserve them
+    (field isolation). The differential oracle currently echoes these fields
+    back verbatim from the input as a stop-gap so the round-trip stays a
+    complete `GameState`; replace that with model-serialized pitchers once
+    proven.
 
 ## Util
 

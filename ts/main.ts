@@ -10,6 +10,7 @@ import { redirect } from "./behaviors/redirect";
 import { scrollActive } from "./behaviors/scrollActive";
 import { lineupBuilder } from "./behaviors/lineupBuilder";
 import { cardFlip } from "./behaviors/cardFlip";
+import { cardBrowser } from "./behaviors/cardBrowser";
 import { registerToastListener } from "./behaviors/toast";
 
 type Behavior = (el: HTMLElement) => void;
@@ -19,6 +20,7 @@ const behaviors: Record<string, Behavior> = {
   "scroll-active": scrollActive,
   "lineup-builder": lineupBuilder,
   "card-flip": cardFlip,
+  "card-browser": cardBrowser,
 };
 
 const PROCESSED = "data-behavior-init";

@@ -13,6 +13,10 @@ module WaxBall.Game
     pitchBallOrStrike,
     runPitch,
     executeStrikeAction,
+    Contact (..),
+    plateOutcome,
+    extraBaseShare,
+    hitTypeFor,
     isGameOver,
     Game,
     addBall,
@@ -42,7 +46,6 @@ import Control.Monad.State
 import Data.Aeson (FromJSON, ToJSON)
 import Data.Maybe (catMaybes, listToMaybe)
 import GHC.Generics (Generic)
-import System.IO (hFlush, stdout)
 import System.Random (randomRIO)
 
 data Pitch = Ball | Strike
@@ -50,20 +53,6 @@ data Pitch = Ball | Strike
 
 -- State Transformer for Game logic
 type Game = StateT GameState IO
-
--- Helper function to create a debugging state transformer
-debugStateChange :: String -> Game a -> Game a
-debugStateChange description action = do
-  oldState <- get
-  result <- action
-  newState <- get
-  when (oldState /= newState) $ do
-    liftIO $ do
-      putStrLn $ "State Change: " ++ description
-      putStrLn $ "  Previous state: " ++ show oldState
-      putStrLn $ "  New state: " ++ show newState
-      hFlush stdout
-  return result
 
 data Player = Player
   { name :: String,
@@ -280,9 +269,7 @@ addBall = do
 -- as a side effect of addStrike — analogous to how a walk is handled in the ball
 -- path rather than inside addBall.
 addStrike :: Game ()
-addStrike = debugStateChange "Adding a strike" $
-  modify $
-    \gs -> gs {strikes = strikes gs + 1}
+addStrike = modify $ \gs -> gs {strikes = strikes gs + 1}
 
 clearBalls :: Game ()
 clearBalls = modify $ \gs -> gs {balls = 0}
@@ -439,10 +426,12 @@ executeStrikeAction strikeAction = do
         else do
           addStrike
           pure CalledStrike
-    -- Strikeout and Walk are synthesized in the strike/ball paths, never returned
-    -- by getPlayerStrikeAction, so they do not reach here; handle for totality.
+    Walk -> do
+      walkRunner
+      pure Walk
+    -- Strikeout is synthesized from a third CalledStrike, never returned by
+    -- getPlayerStrikeAction; handled for totality.
     Strikeout -> pure Strikeout
-    Walk -> pure Walk
     NoAction -> pure NoAction
 
 runPitch ::
@@ -552,67 +541,78 @@ data StrikeAction
 leagueAverageERA :: Double
 leagueAverageERA = 4.00
 
+-- How far a pitcher's ERA pulls the factor away from 1.0.
+eraWeight :: Double
+eraWeight = 0.75
+
 -- | Determine what happens when the current batter faces a strike.
 --
--- Hit probability is computed from three factors multiplied together:
+-- One roll in [0, 1] is compared against two thresholds, each a batter stat
+-- scaled by the same two factors:
 --
---   adjustedAverage = battingAverage × diceModifier × eraFactor
+--   hit threshold     = battingAverage   × diceModifier × eraFactor
+--   on-base threshold = onBasePercentage × diceModifier × eraFactor
 --
--- 1. battingAverage — the batter's season average; represents baseline hit
---    skill. A .300 hitter has a 30% raw hit rate.
+-- A roll at or under the hit threshold is a hit, under the on-base threshold a
+-- walk, and anything above an out. OBP above AVG is the chance of reaching
+-- without a hit.
 --
--- 2. diceModifier — (die1 + die2) / 12.0, range [0.17, 1.0]. The two dice
---    introduce per-at-bat variance. A high roll (e.g. 6+6=12 → 1.0) gives the
---    batter the full benefit of their average; a low roll (e.g. 1+1=2 → 0.17)
---    reduces their chance even for good hitters, simulating weak contact,
---    bad luck, or a tough pitch sequence.
+-- diceModifier — (die1 + die2) / 12.0, range [0.17, 1.0]: per-at-bat variance.
 --
--- 3. eraFactor — pitcher.era / leagueAverageERA (defaults to 1.0 when ERA is
---    Nothing). ERA measures how many earned runs a pitcher allows per 9
---    innings. Dividing by the league average (4.00) normalises it:
---      - ERA 2.00 → factor 0.50: elite pitcher cuts effective average in half.
---      - ERA 4.00 → factor 1.00: average pitcher, no effect.
---      - ERA 6.00 → factor 1.50: poor pitcher boosts effective average 50%.
---    Using division (rather than subtraction) keeps the scaling proportional
---    and avoids negative averages for extreme ERA values.
---
--- A single random roll in [0, 1] is compared to adjustedAverage.
--- If roll ≤ adjustedAverage the batter gets a hit; otherwise it is an out.
+-- eraFactor — 1 + eraWeight × (pitcher.era / leagueAverageERA − 1), or 1.0
+--   when ERA is Nothing: ERA 2.00 → 0.625, ERA 4.00 → 1.00, ERA 6.00 → 1.375.
 getPlayerStrikeAction :: Player -> Player -> Int -> Int -> IO StrikeAction
 getPlayerStrikeAction batter pitcher dice1 dice2 = do
-  hitRoll <- randomRIO (0.0, 1.0) :: IO Double
-  let diceModifier = fromIntegral (dice1 + dice2) / 12.0
-      eraFactor = maybe 1.0 (/ leagueAverageERA) (era pitcher)
-      adjustedAverage = battingAverage batter * diceModifier * eraFactor
-  if hitRoll <= adjustedAverage
-    then determineHitType batter dice1 dice2
-    else determineOutType dice1 dice2
+  contactRoll <- randomRIO (0.0, 1.0)
+  case plateOutcome batter pitcher dice1 dice2 contactRoll of
+    ContactHit -> hitTypeFor batter (dice1 + dice2) <$> randomRIO (0.0, 1.0)
+    ContactWalk -> pure Walk
+    ContactOut -> determineOutType dice1 dice2
 
--- Determine type of hit based on player's slugging percentage and dice
-determineHitType :: Player -> Int -> Int -> IO StrikeAction
-determineHitType player dice1 dice2 = do
-  hitTypeRoll <- randomRIO (0.0, 1.0) :: IO Double
-  let powerFactor = sluggingPercentage player
-      diceSum = dice1 + dice2
+data Contact = ContactHit | ContactWalk | ContactOut
+  deriving (Show, Eq)
 
-  -- Hit type distribution based on realistic baseball statistics:
-  -- Singles: 70% of hits, Doubles: 20% of hits, Triples: 5% of hits, Home Runs: 5% of hits
-  -- Adjusted by player's slugging percentage for power hitters
-  let singleThreshold = 0.70 - (powerFactor - 0.4) * 0.2 -- Higher power = fewer singles
-      doubleThreshold = singleThreshold + 0.20 + (powerFactor - 0.4) * 0.1
-      tripleThreshold = doubleThreshold + 0.05 + (if diceSum >= 10 then 0.02 else 0.0)
+plateOutcome :: Player -> Player -> Int -> Int -> Double -> Contact
+plateOutcome batter pitcher dice1 dice2 contactRoll
+  | contactRoll <= scaled (battingAverage batter) = ContactHit
+  | contactRoll <= scaled (onBasePercentage batter) = ContactWalk
+  | otherwise = ContactOut
+  where
+    diceModifier = fromIntegral (dice1 + dice2) / 12.0
+    eraFactor = maybe 1.0 (\e -> 1 + eraWeight * (e / leagueAverageERA - 1)) (era pitcher)
+    scaled stat = stat * diceModifier * eraFactor
 
-  -- TODO: Clean this shit up. AI slop (my own bad). I don't like the if/else chaining. There has to be better
-  -- evaluation methods.
-  if hitTypeRoll <= singleThreshold
-    then return HitSingle
-    else
-      if hitTypeRoll <= doubleThreshold
-        then return HitDouble
-        else
-          if hitTypeRoll <= tripleThreshold
-            then return HitTriple
-            else return HomeRun
+-- Extra-base hits split into doubles, triples and home runs in these shares.
+doubleShare, tripleShare, homeRunShare :: Double
+doubleShare = 0.70
+tripleShare = 0.05
+homeRunShare = 0.25
+
+basesPerExtraBaseHit :: Double
+basesPerExtraBaseHit = 2 * doubleShare + 3 * tripleShare + 4 * homeRunShare
+
+-- | Fraction of a batter's hits that go for extra bases, chosen so the average
+-- bases per hit matches SLG / AVG. Clamped to [0.05, 0.80].
+extraBaseShare :: Player -> Double
+extraBaseShare p
+  | battingAverage p <= 0 = 0.05
+  | otherwise = max 0.05 (min 0.80 ((basesPerHit - 1) / (basesPerExtraBaseHit - 1)))
+  where
+    basesPerHit = sluggingPercentage p / battingAverage p
+
+-- | Hit type for a roll in [0, 1]. A dice sum of 10+ turns 2% of home runs
+-- into triples.
+hitTypeFor :: Player -> Int -> Double -> StrikeAction
+hitTypeFor p diceSum hitTypeRoll
+  | hitTypeRoll <= singleCut = HitSingle
+  | hitTypeRoll <= doubleCut = HitDouble
+  | hitTypeRoll <= tripleCut = HitTriple
+  | otherwise = HomeRun
+  where
+    extraBase = extraBaseShare p
+    singleCut = 1 - extraBase
+    doubleCut = singleCut + extraBase * doubleShare
+    tripleCut = doubleCut + extraBase * tripleShare + (if diceSum >= 10 then 0.02 else 0.0)
 
 -- Determine type of out based on dice
 determineOutType :: Int -> Int -> IO StrikeAction

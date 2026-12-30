@@ -35,29 +35,6 @@ instance FromRow DbUser where
 instance FromRow Player where
   fromRow = Game.Player <$> field <*> field <*> field <*> field <*> field <*> field
 
--- Load season teams from the seeded player data.
--- Position players (era IS NULL) are split in insertion order: first 9 = home, next 9 = away.
--- Pitchers (era IS NOT NULL) are assigned in insertion order: first = home, second = away.
-loadSeasonTeams :: Connection -> IO ([Game.Player], [Game.Player], Game.Player, Game.Player)
-loadSeasonTeams conn = do
-  batters <-
-    query_
-      conn
-      "SELECT name, number, batting_average, on_base_percentage, slugging_percentage, era \
-      \FROM players WHERE era IS NULL ORDER BY id" ::
-      IO [Game.Player]
-  pitchers <-
-    query_
-      conn
-      "SELECT name, number, batting_average, on_base_percentage, slugging_percentage, era \
-      \FROM players WHERE era IS NOT NULL ORDER BY id" ::
-      IO [Game.Player]
-  let homeTeam = take 9 batters
-      awayTeam = take 9 (drop 9 batters)
-      homePitcher = head pitchers
-      awayPitcher = pitchers !! 1
-  return (homeTeam, awayTeam, homePitcher, awayPitcher)
-
 -- Helper function to parse Special from database text
 parseSpecial :: Maybe Text -> Maybe Special
 parseSpecial Nothing = Nothing
@@ -87,7 +64,8 @@ data CardView = CardView
 -- joined player's columns (including the nullable pitching flavor stats).
 data DbCardView = DbCardView
   { dcvCardId :: Int,
-    dcvCardNumber :: Text,
+    dcvCardSet :: Text,
+    dcvCardNumber :: Int,
     dcvCardTeam :: Text,
     dcvCardClass :: Text,
     dcvCardSpecial :: Maybe Text,
@@ -126,6 +104,7 @@ instance FromRow DbCardView where
       <*> field
       <*> field
       <*> field
+      <*> field
 
 -- Convert a DbCardView to a CardView. A player with an era is a pitcher, so its
 -- pitching flavor stats are surfaced; position players get Nothing.
@@ -136,7 +115,8 @@ dbCardViewToCardView d =
       cvCard =
         Card
           { WaxBall.Card.id = dcvCardId d,
-            WaxBall.Card.number = T.unpack $ dcvCardNumber d,
+            cardSet = T.unpack $ dcvCardSet d,
+            WaxBall.Card.number = dcvCardNumber d,
             player =
               Game.Player
                 { Game.name = T.unpack $ dcvPlayerName d,
@@ -217,33 +197,18 @@ findUserByUsername conn username = do
 -- selection page.
 fetchUserCardViews :: Connection -> Int -> IO [CardView]
 fetchUserCardViews conn userId = do
-  rows <-
-    query
-      conn
-      "SELECT c.id, c.number, c.team, c.card_class, c.special, \
-      \       p.id, p.name, p.number, p.batting_average, p.on_base_percentage, p.slugging_percentage, \
-      \       p.era, p.wins, p.losses, p.strikeouts, p.whip, p.innings_pitched \
-      \FROM cards c \
-      \JOIN players p ON c.player_id = p.id \
-      \WHERE c.user_id = ?"
-      (Only userId)
+  rows <- query conn (cardViewSelect <> " WHERE c.user_id = ? ORDER BY c.id") (Only userId)
   return $ map dbCardViewToCardView rows
 
--- Player ids on cards outside the user's collection, excluding any player the
--- user owns, split into (batters, pitchers). The opponent drafts from these.
-fetchOpponentPool :: Connection -> Int -> IO ([Int], [Int])
-fetchOpponentPool conn userId = do
-  rows <-
-    query
-      conn
-      "SELECT DISTINCT p.id, p.era IS NOT NULL \
-      \FROM cards c \
-      \JOIN players p ON c.player_id = p.id \
-      \WHERE (c.user_id IS NULL OR c.user_id <> ?) \
-      \AND p.id NOT IN (SELECT player_id FROM cards WHERE user_id = ?)"
-      (userId, userId) ::
-      IO [(Int, Bool)]
-  return ([pid | (pid, False) <- rows], [pid | (pid, True) <- rows])
+-- Columns for a DbCardView; callers append the WHERE clause.
+cardViewSelect :: Query
+cardViewSelect =
+  "SELECT c.id, COALESCE(s.name, ''), CAST(c.number AS INTEGER), c.team, c.card_class, c.special, \
+  \       p.id, p.name, p.number, p.batting_average, p.on_base_percentage, p.slugging_percentage, \
+  \       p.era, p.wins, p.losses, p.strikeouts, p.whip, p.innings_pitched \
+  \FROM cards c \
+  \JOIN players p ON c.player_id = p.id \
+  \LEFT JOIN sets s ON c.set_id = s.id"
 
 -- Load players by id, preserving the given order. Used to rebuild a chosen
 -- batting lineup (and starting pitcher) from the ids posted by the next-game

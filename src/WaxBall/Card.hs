@@ -9,10 +9,10 @@ import WaxBall.Game (Player)
 
 -- TODO:
 -- - Rarity is determined by pop counts
--- - (?) Should a card know its set?
 data Card = Card
   { id :: Int,
-    number :: String,
+    cardSet :: String,
+    number :: Int, -- Position within its set
     player :: Player,
     team :: String,
     cardType :: Type -- type is a reserved word in Haskell
